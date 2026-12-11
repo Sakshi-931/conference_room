@@ -1,0 +1,319 @@
+.dashboard-page {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+
+    .page-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .page-subtitle {
+      font-size: 0.9375rem;
+      color: var(--text-muted);
+      margin-top: 0.25rem;
+    }
+  }
+
+  .loading-state {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1.25rem;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-muted);
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+
+    .section-title {
+      font-size: 1.125rem;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+  }
+
+  .rooms-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1.5rem;
+  }
+
+  .room-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover {
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+
+    &.room-available {
+      border-left: 4px solid var(--status-confirmed);
+    }
+
+    &.room-unavailable {
+      border-left: 4px solid var(--status-cancelled);
+    }
+
+    .room-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 1.25rem;
+
+      .room-name {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: var(--text-main);
+      }
+
+      .room-id-tag {
+        display: inline-block;
+        font-size: 0.75rem;
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-top: 0.25rem;
+      }
+    }
+
+    .room-card-body {
+      margin-bottom: 1.5rem;
+      flex-grow: 1;
+
+      .active-meeting-box {
+        background-color: #fff7ed;
+        border: 1px solid #fed7aa;
+        border-radius: 6px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+
+        .status-label {
+          font-size: 0.75rem;
+          font-weight: 600;
+          color: #c2410c;
+          text-transform: uppercase;
+        }
+
+        .meeting-title {
+          font-size: 1rem;
+          color: var(--text-main);
+        }
+
+        .meeting-meta {
+          font-size: 0.8125rem;
+          color: var(--text-muted);
+          display: flex;
+          justify-content: space-between;
+          margin-top: 0.25rem;
+        }
+
+        .view-link {
+          font-size: 0.8125rem;
+          font-weight: 600;
+          color: var(--primary-color);
+          margin-top: 0.5rem;
+
+          &:hover {
+            text-decoration: underline;
+          }
+        }
+      }
+
+      .free-box {
+        background-color: #f8fafc;
+        border: 1px dashed var(--border-color);
+        border-radius: 6px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 0.375rem;
+
+        .free-icon {
+          width: 1.75rem;
+          height: 1.75rem;
+          line-height: 1.75rem;
+          border-radius: 50%;
+          background-color: var(--status-confirmed-bg);
+          color: var(--status-confirmed);
+          font-weight: 700;
+          font-size: 0.875rem;
+        }
+
+        .free-text {
+          font-size: 0.875rem;
+          font-weight: 600;
+          color: var(--text-main);
+        }
+
+        .next-meeting-text {
+          font-size: 0.8125rem;
+          color: var(--text-muted);
+        }
+      }
+    }
+
+    .room-card-footer {
+      display: flex;
+      justify-content: flex-end;
+    }
+  }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 1rem;
+
+    .metric-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+
+      .metric-label {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+
+      .metric-value {
+        font-size: 1.75rem;
+        font-weight: 700;
+        color: var(--text-main);
+      }
+
+      .metric-desc {
+        font-size: 0.75rem;
+        color: var(--text-muted);
+      }
+
+      &.total {
+        border-top: 3px solid var(--primary-color);
+      }
+      &.pending {
+        border-top: 3px solid var(--status-pending);
+      }
+      &.upcoming {
+        border-top: 3px solid #6366f1;
+      }
+      &.confirmed {
+        border-top: 3px solid var(--status-confirmed);
+      }
+      &.cancelled {
+        border-top: 3px solid var(--status-cancelled);
+      }
+    }
+  }
+
+  .admin-alert-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    background-color: #fef3c7;
+    border: 1px solid #fcd34d;
+    border-radius: 8px;
+    color: #92400e;
+    font-size: 0.875rem;
+  }
+}
+
+/* Tablet Layout (641px - 1024px) */
+@media (min-width: 641px) and (max-width: 1024px) {
+  .dashboard-page {
+    .rooms-grid {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1.25rem;
+    }
+
+    .metrics-grid {
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.875rem;
+    }
+
+    .room-card .room-card-footer .btn {
+      min-height: 44px;
+    }
+  }
+}
+
+/* Mobile Layout (<= 640px) */
+@media (max-width: 640px) {
+  .dashboard-page {
+    .page-header {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.75rem;
+
+      .btn {
+        width: 100%;
+        min-height: 48px;
+      }
+    }
+
+    .rooms-grid {
+      grid-template-columns: 1fr;
+      gap: 1rem;
+    }
+
+    .room-card {
+      padding: 1.25rem;
+
+      .room-card-footer .btn {
+        width: 100%;
+        min-height: 44px;
+      }
+    }
+
+    .metrics-grid {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.75rem;
+
+      .metric-card {
+        padding: 1rem;
+
+        .metric-value {
+          font-size: 1.5rem;
+        }
+      }
+    }
+  }
+}
+
+/* Small Mobile Screen (< 380px) */
+@media (max-width: 380px) {
+  .dashboard-page {
+    .metrics-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+}

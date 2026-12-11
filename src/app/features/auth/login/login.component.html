@@ -1,0 +1,205 @@
+<div class="auth-page">
+  <section class="auth-card" aria-labelledby="auth-heading">
+    <div class="auth-header">
+      <span class="auth-badge">
+        Workspace Scheduling · {{ masterData.timezone() }}
+      </span>
+      <h1 id="auth-heading" class="auth-title">Conference Room Scheduler</h1>
+      <p class="auth-subtitle">
+        @if (isForgot()) {
+          Enter your registered work email to receive a password recovery link
+        } @else if (isReset()) {
+          Set a new password for your Conference Room Scheduler account
+        } @else if (isSignUp()) {
+          Create an employee account to request conference room bookings
+        } @else {
+          Sign in with your account to book rooms or review requests
+        }
+      </p>
+    </div>
+
+    @if (!isForgot() && !isReset()) {
+      <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="!isSignUp()"
+          class="tab-btn"
+          [class.active]="!isSignUp()"
+          (click)="switchMode('signin')"
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          role="tab"
+          [attr.aria-selected]="isSignUp()"
+          class="tab-btn"
+          [class.active]="isSignUp()"
+          (click)="switchMode('signup')"
+        >
+          Employee Sign Up
+        </button>
+      </div>
+    }
+
+    @if (errorMessage(); as error) {
+      <div class="feedback-alert alert-error" role="alert" aria-live="polite">
+        {{ error }}
+      </div>
+    }
+
+    @if (infoMessage(); as info) {
+      <div class="feedback-alert alert-success" role="status" aria-live="polite">
+        {{ info }}
+      </div>
+    }
+
+    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="auth-form" novalidate>
+      @if (isSignUp()) {
+        <div class="form-group">
+          <label for="fullName" class="form-label required">Full Name</label>
+          <input
+            id="fullName"
+            type="text"
+            formControlName="fullName"
+            placeholder="e.g. Sakshi Sharma"
+            autocomplete="name"
+            class="form-control"
+            aria-required="true"
+            [class.is-invalid]="form.get('fullName')?.invalid && form.get('fullName')?.touched"
+            [attr.aria-invalid]="form.get('fullName')?.invalid && form.get('fullName')?.touched"
+          />
+          @if (form.get('fullName')?.touched) {
+            @if (form.get('fullName')?.hasError('required')) {
+              <span class="error-text">Full name is required.</span>
+            } @else if (
+              form.get('fullName')?.hasError('trimmedMinLength') ||
+              form.get('fullName')?.hasError('minlength')
+            ) {
+              <span class="error-text">Full name must be at least 2 characters.</span>
+            }
+          }
+        </div>
+      }
+
+      @if (!isReset()) {
+        <div class="form-group">
+          <label for="email" class="form-label required">Work Email</label>
+          <input
+            id="email"
+            type="email"
+            formControlName="email"
+            [placeholder]="masterData.allowedEmailDomain() ? 'you@' + masterData.allowedEmailDomain() : 'you@company.com'"
+            autocomplete="email"
+            class="form-control"
+            aria-required="true"
+            [class.is-invalid]="form.get('email')?.invalid && form.get('email')?.touched"
+            [attr.aria-invalid]="form.get('email')?.invalid && form.get('email')?.touched"
+          />
+          @if (form.get('email')?.touched) {
+            @if (form.get('email')?.hasError('required')) {
+              <span class="error-text">Work email is required.</span>
+            } @else if (form.get('email')?.hasError('email')) {
+              <span class="error-text">Please enter a valid email address.</span>
+            } @else if (form.get('email')?.hasError('allowedEmailDomain')) {
+              <span class="error-text">
+                Please use your @{{ masterData.allowedEmailDomain() }} work email address.
+              </span>
+            }
+          }
+        </div>
+      }
+
+      @if (!isForgot()) {
+        <div class="form-group">
+          <label for="password" class="form-label required">
+            {{ isReset() ? 'New Password' : 'Password' }}
+          </label>
+          <div class="password-wrapper">
+            <input
+              id="password"
+              [type]="showPassword() ? 'text' : 'password'"
+              formControlName="password"
+              placeholder="Minimum 6 characters"
+              [autocomplete]="isSignUp() || isReset() ? 'new-password' : 'current-password'"
+              class="form-control password-input"
+              aria-required="true"
+              [class.is-invalid]="form.get('password')?.invalid && form.get('password')?.touched"
+              [attr.aria-invalid]="form.get('password')?.invalid && form.get('password')?.touched"
+            />
+            <button
+              type="button"
+              class="toggle-password-btn"
+              (click)="togglePasswordVisibility()"
+              [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+              [attr.aria-pressed]="showPassword()"
+            >
+              {{ showPassword() ? 'Hide' : 'Show' }}
+            </button>
+          </div>
+          @if (form.get('password')?.touched) {
+            @if (form.get('password')?.hasError('required')) {
+              <span class="error-text">Password is required.</span>
+            } @else if (form.get('password')?.hasError('minlength')) {
+              <span class="error-text">Password must be at least 6 characters.</span>
+            }
+          }
+        </div>
+      }
+
+      @if (mode() === 'signin') {
+        <button
+          type="button"
+          class="forgot-link-btn"
+          (click)="switchMode('forgot')"
+        >
+          Forgot password?
+        </button>
+      }
+
+      <button
+        type="submit"
+        class="btn btn-primary submit-btn"
+        [disabled]="isSubmitting()"
+      >
+        @if (isSubmitting()) {
+          <span class="spinner-sm" aria-hidden="true"></span>
+          {{
+            isForgot()
+              ? 'Sending Recovery Email...'
+              : isReset()
+                ? 'Updating Password...'
+                : isSignUp()
+                  ? 'Creating Account...'
+                  : 'Signing In...'
+          }}
+        } @else {
+          {{
+            isForgot()
+              ? 'Send Recovery Email'
+              : isReset()
+                ? 'Update Password'
+                : isSignUp()
+                  ? 'Create Employee Account'
+                  : 'Sign In'
+          }}
+        }
+      </button>
+
+      @if (isForgot() || isReset()) {
+        <button
+          type="button"
+          class="btn btn-secondary back-signin-btn"
+          (click)="switchMode('signin')"
+        >
+          ← Back to Sign In
+        </button>
+      }
+    </form>
+
+    <p class="auth-note">
+      New registrations default to <strong>Employee</strong> access. Super Admin privileges are assigned by your database administrator.
+    </p>
+  </section>
+</div>

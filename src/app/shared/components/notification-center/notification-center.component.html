@@ -1,0 +1,113 @@
+<div class="notification-center">
+  <button
+    type="button"
+    class="notif-trigger"
+    (click)="togglePanel($event)"
+    [attr.aria-expanded]="isOpen()"
+    aria-haspopup="true"
+    [attr.aria-label]="'Notifications, ' + notificationService.unreadCount() + ' unread'"
+  >
+    <span class="bell-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+        <path d="M10 21h4" />
+      </svg>
+    </span>
+    @if (notificationService.unreadCount() > 0) {
+      <span class="unread-badge">{{ notificationService.unreadCount() }}</span>
+    }
+  </button>
+
+  @if (isOpen()) {
+    <div class="notif-backdrop" (click)="closePanel()" aria-hidden="true"></div>
+    <section
+      class="notif-panel"
+      role="region"
+      aria-label="Notifications panel"
+    >
+      <div class="panel-header">
+        <div class="panel-title-wrap">
+          <h2 class="panel-title">Notifications</h2>
+          <span class="panel-tz">{{ masterData.timezoneLabel() }} ({{ masterData.timezoneOffset() }})</span>
+        </div>
+        <div class="panel-actions">
+          @if (notificationService.unreadCount() > 0) {
+            <button
+              type="button"
+              class="mark-all-btn"
+              (click)="onMarkAllRead()"
+            >
+              Mark all read
+            </button>
+          }
+          <button
+            type="button"
+            class="close-btn"
+            (click)="closePanel()"
+            aria-label="Close notifications panel"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-body">
+        @if (notificationService.actionError(); as actionError) {
+          <p class="panel-error" role="alert">{{ actionError }}</p>
+        }
+        @if (notificationService.error(); as errorMsg) {
+          <div class="panel-error" role="alert">
+            <p>{{ errorMsg }}</p>
+            <button type="button" class="retry-load-btn" (click)="retryLoad()">
+              Retry
+            </button>
+          </div>
+        }
+
+        @if (notificationService.loading() && notificationService.notifications().length === 0) {
+          <p class="panel-empty">Loading notifications...</p>
+        } @else if (notificationService.notifications().length === 0 && !notificationService.error()) {
+          <p class="panel-empty">No notifications yet.</p>
+        } @else if (notificationService.notifications().length > 0) {
+          <ul class="notif-list">
+            @for (item of notificationService.notifications(); track item.id) {
+              <li>
+                <button
+                  type="button"
+                  class="notif-item"
+                  [class.unread]="!item.isRead"
+                  (click)="onNotificationClick(item)"
+                >
+                  <div class="item-top">
+                    <span
+                      class="notif-type-tag"
+                      [class.tag-submitted]="item.type === 'REQUEST_SUBMITTED'"
+                      [class.tag-approved]="item.type === 'REQUEST_APPROVED'"
+                      [class.tag-rejected]="item.type === 'REQUEST_REJECTED'"
+                    >
+                      {{
+                        item.type === 'REQUEST_SUBMITTED'
+                          ? 'New Request'
+                          : item.type === 'REQUEST_APPROVED'
+                            ? 'Approved'
+                            : 'Rejected'
+                      }}
+                    </span>
+                    @if (!item.isRead) {
+                      <span class="unread-dot" aria-label="Unread"></span>
+                    }
+                  </div>
+                  <strong class="item-title">{{ item.title }}</strong>
+                  <p class="item-message">{{ item.message }}</p>
+                  <span class="item-time">
+                    {{ item.createdAt | date: 'dd-MM-yyyy, hh:mm a':masterData.datePipeTimezone() }} {{ masterData.timezoneLabel() }}
+                  </span>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    </section>
+  }
+</div>

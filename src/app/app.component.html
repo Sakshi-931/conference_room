@@ -1,0 +1,224 @@
+<a href="#main-content" class="skip-link">Skip to main content</a>
+
+@if (!authService.isAuthenticated() || authService.userProfileLoaded()) {
+<header class="app-header" role="banner">
+  <div class="header-container">
+    <div class="header-left">
+      @if (authService.isAuthenticated()) {
+      <button #sidebarToggleBtn id="sidebar-toggle-btn" type="button" class="btn-hamburger"
+        aria-label="Toggle sidebar navigation" aria-controls="app-sidebar" [attr.aria-expanded]="sidebarOpen()"
+        (click)="toggleSidebar()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round">
+          <line x1="3" y1="6" x2="21" y2="6" />
+          <line x1="3" y1="12" x2="21" y2="12" />
+          <line x1="3" y1="18" x2="21" y2="18" />
+        </svg>
+      </button>
+      }
+
+      <a [routerLink]="authService.isAuthenticated() ? '/dashboard' : '/login'" class="brand"
+        [attr.aria-label]="masterData.appTitle() + ' Home'">
+        <span class="brand-title">{{ masterData.appTitle() }}</span>
+      </a>
+    </div>
+
+    @if (authService.isAuthenticated()) {
+    <div class="header-right">
+      <app-notification-center />
+
+      <div #profileMenuWrapper class="profile-menu-wrapper">
+        <button #profileTriggerBtn id="profile-menu-trigger" type="button" class="profile-avatar-btn"
+          aria-haspopup="menu" aria-controls="profile-menu-popover" [attr.aria-expanded]="profileMenuOpen()"
+          [attr.aria-label]="'Account menu for ' + authService.displayName()" (click)="toggleProfileMenu()"
+          (keydown)="onProfileTriggerKeydown($event)">
+          @if (getProfilePhotoUrl(); as photoUrl) {
+          <img class="avatar-circle avatar-image" [src]="photoUrl" alt="" />
+          } @else {
+          <span class="avatar-circle" aria-hidden="true">{{ getUserInitials() }}</span>
+          }
+        </button>
+
+        @if (profileMenuOpen()) {
+        <div id="profile-menu-popover" class="profile-dropdown" role="menu" aria-labelledby="profile-menu-trigger">
+          <div class="profile-summary">
+            <div class="profile-summary-head">
+              <span class="user-name">{{ authService.displayName() }}</span>
+              <span class="role-badge" [class.role-admin]="authService.isSuperAdmin()">
+                {{ authService.isSuperAdmin() ? 'SUPER ADMIN' : 'EMPLOYEE' }}
+              </span>
+            </div>
+            @if (getUserEmail(); as email) {
+            <span class="user-email">{{ email }}</span>
+            }
+          </div>
+
+          <hr aria-hidden="true" class="menu-divider" />
+
+          <button type="button" role="menuitem" class="profile-edit-btn" (click)="openProfileEditor()">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            <span>Edit Profile</span>
+          </button>
+
+          <button #profileLogoutBtn type="button" role="menuitem" class="profile-logout-btn" [disabled]="loggingOut()"
+            (click)="onLogout()">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+              stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            <span>{{ loggingOut() ? 'Signing out...' : 'Logout' }}</span>
+          </button>
+        </div>
+        }
+      </div>
+    </div>
+    }
+  </div>
+</header>
+}
+
+<div class="app-workspace"
+  [class.has-sidebar]="authService.isAuthenticated() && authService.userProfileLoaded()">
+  @if (authService.isAuthenticated() && authService.userProfileLoaded()) {
+  @if (isMobileViewport() && sidebarOpen()) {
+  <div class="sidebar-backdrop" aria-hidden="true" (click)="toggleSidebar()"></div>
+  }
+
+  <aside id="app-sidebar" class="app-sidebar" [class.is-open]="sidebarOpen()" [attr.aria-hidden]="!sidebarOpen()"
+    [attr.inert]="!sidebarOpen() ? '' : null" [attr.role]="isMobileViewport() && sidebarOpen() ? 'dialog' : null"
+    [attr.aria-modal]="isMobileViewport() && sidebarOpen() ? 'true' : null" aria-label="Sidebar navigation">
+    <nav class="sidebar-nav" aria-label="Primary">
+      <ul class="nav-list">
+        @for (item of sidebarNavItems(); track item.id) {
+        <li>
+          <a [routerLink]="item.route" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: item.exact }"
+            class="nav-item" [class.nav-admin]="item.section === 'admin'" (click)="closeSidebarOnMobile()">
+            @switch (item.icon) {
+            @case ('dashboard') {
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+              stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" />
+            </svg>
+            }
+            @case ('meetings') {
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+              stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            }
+            @case ('schedule') {
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+              stroke-width="2">
+              <circle cx="12" cy="12" r="9" />
+              <line x1="12" y1="8" x2="12" y2="16" />
+              <line x1="8" y1="12" x2="16" y2="12" />
+            </svg>
+            }
+            @case ('admin') {
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+              stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            }
+            @default {
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+              stroke-width="2">
+              <circle cx="12" cy="12" r="4" />
+            </svg>
+            }
+            }
+            <span class="nav-label">{{ item.label }}</span>
+          </a>
+        </li>
+        }
+      </ul>
+    </nav>
+
+    <div class="sidebar-footer">
+      <button type="button" class="sidebar-logout-btn" [disabled]="loggingOut()" (click)="onLogout()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <polyline points="16 17 21 12 16 7" />
+          <line x1="21" y1="12" x2="9" y2="12" />
+        </svg>
+        <span>{{ loggingOut() ? 'Signing out...' : 'Logout' }}</span>
+      </button>
+    </div>
+  </aside>
+  }
+
+  <div class="content-column">
+    <main id="main-content" class="main-container" role="main" tabindex="-1">
+      <router-outlet />
+    </main>
+
+    <footer class="app-footer" role="contentinfo">
+      <div class="footer-container">
+        <p class="copyright-text">{{ masterData.footerText() }}</p>
+      </div>
+    </footer>
+  </div>
+</div>
+
+@if (profileEditOpen()) {
+<div class="profile-modal-backdrop" role="presentation" (click)="closeProfileEditor()">
+  <section class="profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title"
+    (click)="$event.stopPropagation()">
+    <div class="profile-modal-header">
+      <div>
+        <p class="profile-modal-kicker">Account settings</p>
+        <h2 id="profile-edit-title">Edit Profile</h2>
+      </div>
+      <button type="button" class="profile-modal-close" aria-label="Close edit profile"
+        [disabled]="profileSaving()" (click)="closeProfileEditor()">×</button>
+    </div>
+
+    <div class="profile-photo-editor">
+      @if (getProfilePhotoUrl(); as photoUrl) {
+      <img class="profile-photo-preview" [src]="photoUrl" alt="Profile photo preview" />
+      } @else {
+      <span class="profile-photo-placeholder" aria-hidden="true">{{ getUserInitials() }}</span>
+      }
+      <label class="profile-photo-upload">
+        <input type="file" accept="image/png,image/jpeg,image/webp" (change)="onProfilePhotoSelected($event)" />
+        <span>{{ profilePhotoDraft() ? 'Change Photo' : 'Add / Change Photo' }}</span>
+      </label>
+      <small>PNG, JPG, or WebP. Maximum 5 MB.</small>
+    </div>
+
+    <div class="profile-field">
+      <label for="profile-full-name">Full name</label>
+      <input id="profile-full-name" type="text" maxlength="100" autocomplete="name"
+        [ngModel]="profileNameDraft()" (ngModelChange)="profileNameDraft.set($event)" />
+    </div>
+
+    @if (profileFeedback(); as feedback) {
+    <p class="profile-feedback" [class.error]="feedback.type === 'error'">{{ feedback.text }}</p>
+    }
+
+    <div class="profile-modal-actions">
+      <button type="button" class="btn btn-secondary" [disabled]="profileSaving()" (click)="closeProfileEditor()">Cancel</button>
+      <button type="button" class="btn btn-primary"
+        [disabled]="profileSaving() || profileNameDraft().trim().length < 2"
+        (click)="saveProfile()">
+        {{ profileSaving() ? 'Saving...' : 'Save Changes' }}
+      </button>
+    </div>
+  </section>
+</div>
+}
+
+<app-confirm-dialog />

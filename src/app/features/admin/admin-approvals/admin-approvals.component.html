@@ -1,0 +1,534 @@
+<div class="admin-approvals-page">
+  <div class="page-header">
+    <div>
+      <span class="role-chip">Super Admin Queue</span>
+      <h1 class="page-title">Room Booking Approval Queue</h1>
+      <p class="page-subtitle">
+        Check room slot conflicts ({{ masterData.timezoneLabel() }}) and accept or reject employee booking requests.
+      </p>
+    </div>
+    <a routerLink="/meetings" class="btn btn-secondary">All Meetings</a>
+  </div>
+
+  @if (feedbackMessage(); as fb) {
+    <div
+      class="feedback-alert"
+      [class.alert-success]="fb.type === 'success'"
+      [class.alert-error]="fb.type === 'error'"
+      role="status"
+      aria-live="polite"
+    >
+      {{ fb.text }}
+    </div>
+  }
+
+  <section class="queue-section" aria-labelledby="pending-heading">
+    <div class="section-header">
+      <h2 id="pending-heading" class="section-title">
+        Pending Requests ({{ pendingRequests().length }})
+      </h2>
+    </div>
+
+    @if (meetingService.error() && meetingService.meetings().length > 0) {
+      <div class="error-banner" role="alert">
+        <p>{{ meetingService.error() }}</p>
+        <button type="button" class="btn btn-secondary btn-sm" (click)="retryMeetings()">Retry</button>
+      </div>
+    }
+
+    @if (meetingService.loading() && meetingService.meetings().length === 0) {
+      <div class="loading-state">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Checking booking requests...</p>
+      </div>
+    } @else if (meetingService.error() && meetingService.meetings().length === 0) {
+      <div class="empty-card">
+        <h3>Booking requests could not be loaded</h3>
+        <p>Retry the request to check the latest approval queue.</p>
+        <button type="button" class="btn btn-secondary" (click)="retryMeetings()">Retry</button>
+      </div>
+    } @else if (pendingRequests().length === 0) {
+      <div class="empty-card">
+        <h3>All caught up</h3>
+        <p>There are no pending room requests awaiting Super Admin approval.</p>
+      </div>
+    } @else {
+      <div class="requests-grid">
+        @for (req of pendingRequests(); track req.id) {
+          @let slotCheck = getSlotCheck(req);
+          <article class="request-card">
+            <div class="card-top">
+              <div>
+                <span class="room-tag">{{ getRoomName(req.roomId) }}</span>
+                <h3 class="project-title">{{ req.projectName }}</h3>
+                <p class="requester-meta">
+                  Requested by <strong>{{ req.requesterName || req.leadName }}</strong>
+                  · Lead: {{ req.leadName }}
+                </p>
+              </div>
+              <span class="status-pill status-pending">{{ masterData.getStatusLabel('PENDING') }}</span>
+            </div>
+
+            <div class="slot-info-row">
+              <div class="slot-box">
+                <span class="slot-label">Date ({{ masterData.timezoneLabel() }})</span>
+                <strong>{{ req.fromTime | date: 'dd-MM-yyyy':masterData.datePipeTimezone() }}</strong>
+              </div>
+              <div class="slot-box">
+                <span class="slot-label">Time Window ({{ masterData.timezoneLabel() }})</span>
+                <strong>{{ req.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} – {{ req.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }}</strong>
+              </div>
+            </div>
+
+            <p class="request-desc">{{ req.description }}</p>
+
+            @if (slotCheck.status === 'AVAILABLE') {
+              <div class="slot-status status-ok">
+                ✓ Slot is available — no confirmed meeting overlaps this time.
+              </div>
+            } @else {
+              <div class="slot-status status-conflict" role="alert">
+                ⚠️ Conflict: Confirmed booking
+                @if (slotCheck.conflictingMeeting; as conflict) {
+                  "{{ conflict.projectName }}" ({{ formatConflictTime(conflict.fromTime) }} – {{ formatConflictTime(conflict.toTime) }} {{ masterData.timezoneLabel() }})
+                }
+                already occupies this slot.
+              </div>
+            }
+
+            @if (rejectingId() === req.id) {
+              <div class="reject-reason-box">
+                <label [for]="'reason-' + req.id" class="reason-label">
+                  Rejection Reason (optional)
+                </label>
+                <input
+                  [id]="'reason-' + req.id"
+                  type="text"
+                  class="form-control"
+                  placeholder="e.g. Room reserved for leadership townhall"
+                  [ngModel]="rejectionReason()"
+                  (ngModelChange)="rejectionReason.set($event)"
+                />
+                <div class="reject-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    (click)="cancelRejectForm()"
+                    [disabled]="processingId() !== null"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger"
+                    (click)="confirmReject(req)"
+                    [disabled]="processingId() !== null"
+                  >
+                    Confirm Rejection
+                  </button>
+                </div>
+              </div>
+            } @else {
+              <div class="card-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  [disabled]="slotCheck.status === 'UNAVAILABLE' || processingId() !== null"
+                  (click)="onApprove(req)"
+                >
+                  {{ processingId() === req.id ? 'Processing...' : 'Accept Request' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger"
+                  [disabled]="processingId() !== null"
+                  (click)="openRejectForm(req.id)"
+                >
+                  Reject Request
+                </button>
+              </div>
+            }
+          </article>
+        }
+      </div>
+    }
+  </section>
+
+  @if (reviewedRequests().length > 0) {
+    <section class="queue-section" aria-labelledby="reviewed-heading">
+      <h2 id="reviewed-heading" class="section-title">
+        Recent Decisions ({{ reviewedRequests().length }})
+      </h2>
+      <div class="reviewed-list">
+        @for (item of reviewedPagination.paginatedItems(); track item.id) {
+          <div class="reviewed-row">
+            <div class="reviewed-main">
+              <strong>{{ item.projectName }}</strong>
+              <span class="reviewed-meta">
+                {{ getRoomName(item.roomId) }} · {{ item.fromTime | date: 'dd-MM-yyyy':masterData.datePipeTimezone() }} ·
+                {{ item.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} – {{ item.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }} {{ masterData.timezoneLabel() }}
+              </span>
+              @if (item.rejectionReason) {
+                <span class="reviewed-reason">Reason: {{ item.rejectionReason }}</span>
+              }
+            </div>
+            <span
+              class="status-pill"
+              [class.status-confirmed]="item.status === 'CONFIRMED'"
+              [class.status-rejected]="item.status === 'REJECTED'"
+            >
+              {{ masterData.getStatusLabel(item.status) }}
+            </span>
+          </div>
+        }
+      </div>
+
+      <nav class="pagination-bar" aria-label="Recent decisions pagination">
+        <div class="pagination-summary">
+          <span>
+            Showing <strong>{{ reviewedPagination.range().start }}–{{ reviewedPagination.range().end }}</strong>
+            of <strong>{{ reviewedPagination.range().total }}</strong> decisions
+          </span>
+          <label class="page-size-control" for="decisionsPageSizeSelect">
+            <span>Rows per page:</span>
+            <select
+              id="decisionsPageSizeSelect"
+              class="page-size-select"
+              [ngModel]="reviewedPagination.pageSize()"
+              (ngModelChange)="reviewedPagination.setPageSize($event)"
+            >
+              @for (size of pageSizeOptions(); track size) {
+                <option [value]="size">{{ size }}</option>
+              }
+            </select>
+          </label>
+        </div>
+
+        <div class="pagination-controls">
+          <button
+            type="button"
+            class="page-btn"
+            [disabled]="reviewedPagination.safeCurrentPage() <= 1"
+            (click)="reviewedPagination.goToPage(reviewedPagination.safeCurrentPage() - 1)"
+          >
+            ← Prev
+          </button>
+
+          @for (item of reviewedPagination.visiblePages(); track $index) {
+            @if (item === 'ellipsis') {
+              <span class="page-ellipsis" aria-hidden="true">…</span>
+            } @else {
+              <button
+                type="button"
+                class="page-btn"
+                [class.active]="item === reviewedPagination.safeCurrentPage()"
+                [attr.aria-current]="item === reviewedPagination.safeCurrentPage() ? 'page' : null"
+                (click)="reviewedPagination.goToPage(item)"
+              >
+                {{ item }}
+              </button>
+            }
+          }
+
+          <button
+            type="button"
+            class="page-btn"
+            [disabled]="reviewedPagination.safeCurrentPage() >= reviewedPagination.totalPages()"
+            (click)="reviewedPagination.goToPage(reviewedPagination.safeCurrentPage() + 1)"
+          >
+            Next →
+          </button>
+        </div>
+      </nav>
+    </section>
+  }
+
+  <section class="queue-section" aria-labelledby="master-data-heading">
+    <div class="section-header master-header">
+      <h2 id="master-data-heading" class="section-title">Master Data &amp; Settings</h2>
+      <div class="master-tabs" role="tablist" aria-label="Master data categories">
+        <button
+          type="button"
+          role="tab"
+          class="master-tab"
+          [class.active]="masterTab() === 'projects'"
+          [attr.aria-selected]="masterTab() === 'projects'"
+          (click)="masterTab.set('projects')"
+        >
+          Running Projects ({{ managedProjects().length }})
+        </button>
+      </div>
+    </div>
+
+    <div class="projects-manager-card">
+      @if (masterTab() === 'projects') {
+        @if (projectService.error() && managedProjects().length > 0) {
+          <div class="error-banner" role="alert">
+            <p>{{ projectService.error() }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="retryProjects()">Retry</button>
+          </div>
+        }
+        <form class="project-add-form" (ngSubmit)="onAddProject()">
+          <input
+            id="newProjectName"
+            name="newProjectName"
+            type="text"
+            class="form-control"
+            placeholder="Add a currently running project (min 3 chars)"
+            maxlength="100"
+            [ngModel]="newProjectName()"
+            (ngModelChange)="newProjectName.set($event)"
+            aria-label="New running project name"
+          />
+          <button
+            type="submit"
+            class="btn btn-primary"
+            [disabled]="projectSaving() || newProjectName().trim().length < 3"
+          >
+            {{ projectSaving() ? 'Adding...' : '+ Add Project' }}
+          </button>
+        </form>
+
+        @if (projectService.error() && managedProjects().length === 0) {
+          <div class="error-banner" role="alert">
+            <p>{{ projectService.error() }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="retryProjects()">Retry</button>
+          </div>
+        } @else if (projectService.loading() && managedProjects().length === 0) {
+          <p class="projects-empty">Loading currently running projects...</p>
+        } @else if (managedProjects().length === 0) {
+          <p class="projects-empty">
+            No currently running projects configured. Add one above so employees can select it when scheduling.
+          </p>
+        } @else {
+          <ul class="projects-list">
+            @for (project of managedProjects(); track project.id) {
+              <li class="project-row" [class.is-archived]="project.isActive === false">
+                <div class="master-row-info">
+                  <span class="project-row-name">{{ project.name }}</span>
+                  <span
+                    class="status-pill"
+                    [class.status-confirmed]="project.isActive !== false"
+                    [class.status-rejected]="project.isActive === false"
+                  >
+                    {{ project.isActive === false ? 'Archived' : 'Active' }}
+                  </span>
+                </div>
+                <div class="master-row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    [disabled]="projectService.loading()"
+                    (click)="onToggleProject(project)"
+                  >
+                    {{ project.isActive === false ? 'Activate' : 'Archive' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm"
+                    [disabled]="projectService.loading()"
+                    (click)="onRemoveProject(project)"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      } @else if (masterTab() === 'rooms') {
+        @if (meetingService.roomsError(); as roomsError) {
+          <div class="error-banner" role="alert">
+            <p>{{ roomsError }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="meetingService.loadRooms(true)">Retry</button>
+          </div>
+        }
+        <form class="project-add-form" (ngSubmit)="onAddRoom()">
+          <input
+            id="newRoomName"
+            name="newRoomName"
+            type="text"
+            class="form-control"
+            placeholder="Conference room name (e.g. Boardroom B)"
+            maxlength="80"
+            [ngModel]="newRoomName()"
+            (ngModelChange)="newRoomName.set($event)"
+            aria-label="New conference room name"
+          />
+          <input
+            id="newRoomCapacity"
+            name="newRoomCapacity"
+            type="number"
+            min="1"
+            max="500"
+            class="form-control form-control-sm"
+            placeholder="Capacity (optional)"
+            [ngModel]="newRoomCapacity()"
+            (ngModelChange)="newRoomCapacity.set($event)"
+            aria-label="Room seating capacity"
+          />
+          <button
+            type="submit"
+            class="btn btn-primary"
+            [disabled]="roomSaving() || newRoomName().trim().length < 2"
+          >
+            {{ roomSaving() ? 'Adding...' : '+ Add Room' }}
+          </button>
+        </form>
+
+        @if (rooms().length === 0 && meetingService.roomsLoading()) {
+          <p class="projects-empty">Loading conference rooms...</p>
+        } @else if (rooms().length === 0 && !meetingService.roomsError()) {
+          <p class="projects-empty">No conference rooms configured yet.</p>
+        } @else {
+          <ul class="projects-list">
+            @for (room of rooms(); track room.id) {
+              <li class="project-row" [class.is-archived]="room.isActive === false">
+                <div class="master-row-info">
+                  <span class="project-row-name">{{ room.name }}</span>
+                  @if (room.capacity) {
+                    <span class="meta-chip">{{ room.capacity }} seats</span>
+                  }
+                  <span
+                    class="status-pill"
+                    [class.status-confirmed]="room.isActive !== false"
+                    [class.status-rejected]="room.isActive === false"
+                  >
+                    {{ room.isActive === false ? 'Archived' : 'Active' }}
+                  </span>
+                </div>
+                <div class="master-row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    (click)="onToggleRoom(room)"
+                  >
+                    {{ room.isActive === false ? 'Activate' : 'Archive' }}
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      } @else if (masterTab() === 'meetingTypes') {
+        @if (!masterData.loaded() && masterData.error()) {
+          <div class="error-banner" role="alert">
+            <p>{{ masterData.error() }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="retryMasterData()">Retry</button>
+          </div>
+        }
+        @if (masterData.loading() && managedMeetingTypes().length === 0) {
+          <p class="projects-empty">Loading meeting types...</p>
+        } @else {
+        <form class="project-add-form" (ngSubmit)="onAddMeetingType()">
+          <input
+            id="newMeetingTypeLabel"
+            name="newMeetingTypeLabel"
+            type="text"
+            class="form-control"
+            placeholder="New meeting type label (e.g. Architecture Review)"
+            maxlength="60"
+            [ngModel]="newMeetingTypeLabel()"
+            (ngModelChange)="newMeetingTypeLabel.set($event)"
+            aria-label="New meeting type label"
+          />
+          <label class="checkbox-inline">
+            <input
+              type="checkbox"
+              [ngModel]="newMeetingTypeRequiresReason()"
+              (ngModelChange)="newMeetingTypeRequiresReason.set($event)"
+              name="newMeetingTypeRequiresReason"
+            />
+            <span>Requires custom reason</span>
+          </label>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            [disabled]="meetingTypeSaving() || newMeetingTypeLabel().trim().length < 2"
+          >
+            {{ meetingTypeSaving() ? 'Adding...' : '+ Add Type' }}
+          </button>
+        </form>
+
+        @if (managedMeetingTypes().length === 0 && masterData.loaded()) {
+          <p class="projects-empty">No meeting types found in master lookup.</p>
+        } @else if (managedMeetingTypes().length > 0) {
+          <ul class="projects-list">
+            @for (mt of managedMeetingTypes(); track mt.id) {
+              <li class="project-row" [class.is-archived]="!mt.isActive">
+                <div class="master-row-info">
+                  <span class="project-row-name">{{ mt.label }}</span>
+                  <span class="meta-chip">{{ mt.code }}</span>
+                  @if (mt.metadata['requires_custom_reason']) {
+                    <span class="meta-chip">Custom reason required</span>
+                  }
+                  <span
+                    class="status-pill"
+                    [class.status-confirmed]="mt.isActive"
+                    [class.status-rejected]="!mt.isActive"
+                  >
+                    {{ mt.isActive ? 'Active' : 'Archived' }}
+                  </span>
+                </div>
+                <div class="master-row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    (click)="onToggleMeetingType(mt)"
+                  >
+                    {{ mt.isActive ? 'Archive' : 'Activate' }}
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+        }
+      } @else {
+        @if (!masterData.loaded() && masterData.error()) {
+          <div class="error-banner" role="alert">
+            <p>{{ masterData.error() }}</p>
+            <button type="button" class="btn btn-secondary btn-sm" (click)="retryMasterData()">Retry</button>
+          </div>
+        }
+        @if (masterData.loading() && managedSettings().length === 0) {
+          <p class="projects-empty">Loading application settings...</p>
+        } @else {
+        @if (managedSettings().length === 0 && masterData.loaded()) {
+          <p class="projects-empty">No application settings loaded.</p>
+        } @else if (managedSettings().length > 0) {
+          <ul class="projects-list">
+            @for (setting of managedSettings(); track setting.key) {
+              <li class="project-row setting-row">
+                <div class="setting-info">
+                  <span class="project-row-name">{{ setting.key }}</span>
+                  @if (setting.description) {
+                    <span class="setting-desc">{{ setting.description }}</span>
+                  }
+                </div>
+                <div class="setting-controls">
+                  <input
+                    type="text"
+                    class="form-control setting-input"
+                    [attr.aria-label]="'Setting value for ' + setting.key"
+                    [ngModel]="getSettingDraft(setting)"
+                    (ngModelChange)="setSettingDraft(setting.key, $event)"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    [disabled]="savingSettingKey() === setting.key"
+                    (click)="onSaveSetting(setting)"
+                  >
+                    {{ savingSettingKey() === setting.key ? 'Saving...' : 'Save' }}
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+        }
+      }
+    </div>
+  </section>
+</div>

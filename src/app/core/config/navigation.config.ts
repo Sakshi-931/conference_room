@@ -1,0 +1,48 @@
+import { NavItem } from '../models/meeting.model';
+
+export const APP_NAV_ITEMS: readonly NavItem[] = [
+  {
+    id: 'nav-dashboard',
+    code: 'DASHBOARD',
+    label: 'Dashboard',
+    route: '/dashboard',
+    icon: 'dashboard',
+    exact: true,
+    section: 'primary',
+    sortOrder: 1,
+    roles: ['EMPLOYEE', 'SUPER_ADMIN'],
+  },
+  {
+    id: 'nav-meetings',
+    code: 'MEETINGS',
+    label: 'Meetings',
+    route: '/meetings',
+    icon: 'meetings',
+    exact: true,
+    section: 'primary',
+    sortOrder: 2,
+    roles: ['EMPLOYEE', 'SUPER_ADMIN'],
+  },
+  {
+    id: 'nav-schedule',
+    code: 'SCHEDULE_MEETING',
+    label: 'Schedule Meeting',
+    route: '/meetings/new',
+    icon: 'schedule',
+    exact: false,
+    section: 'primary',
+    sortOrder: 3,
+    roles: ['EMPLOYEE', 'SUPER_ADMIN'],
+  },
+  {
+    id: 'nav-admin-queue',
+    code: 'ADMIN_QUEUE',
+    label: 'Admin Queue',
+    route: '/admin/approvals',
+    icon: 'admin',
+    exact: false,
+    section: 'admin',
+    sortOrder: 4,
+    roles: ['SUPER_ADMIN'],
+  },
+];

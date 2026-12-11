@@ -1,0 +1,373 @@
+<div class="meeting-form-page">
+  <div class="page-header">
+    <div>
+      <a routerLink="/meetings" class="back-link">← Back to Meetings</a>
+      <h1 class="page-title">
+        {{ isEditMode() ? 'Edit Meeting Request' : 'Request Conference Room' }}
+      </h1>
+      <p class="page-subtitle">
+        {{
+          isEditMode()
+            ? 'Update room, time reservation, or session details (' + masterData.timezoneLabel() + ')'
+            : 'Choose your date and time window in ' + masterData.timezoneLabel() + '. Super Admin reviews pending requests.'
+        }}
+      </p>
+    </div>
+  </div>
+
+  @if (conflictError(); as conflict) {
+    <div class="alert alert-conflict" role="alert" aria-live="polite">
+      <span class="alert-icon" aria-hidden="true">⚠️</span>
+      <div class="alert-content">
+        <strong>Booking Conflict Detected</strong>
+        <p>{{ conflict }}</p>
+      </div>
+    </div>
+  }
+
+  @if (pendingNotice(); as notice) {
+    <div class="alert alert-info" role="status" aria-live="polite">
+      <span class="alert-icon" aria-hidden="true">ℹ️</span>
+      <div class="alert-content">
+        <strong>Competing Pending Request</strong>
+        <p>{{ notice }}</p>
+      </div>
+    </div>
+  }
+
+  @if (submitError(); as error) {
+    <div class="alert alert-error" role="alert" aria-live="polite">
+      <span class="alert-icon" aria-hidden="true">✕</span>
+      <div class="alert-content">
+        <strong>Submission Error</strong>
+        <p>{{ error }}</p>
+      </div>
+    </div>
+  }
+
+  <form [formGroup]="form" (ngSubmit)="onSubmit()" class="form-card" novalidate>
+    <div class="form-grid">
+      <!-- Conference Room -->
+      <div class="form-group full-width">
+        <label for="roomId" class="form-label required">Conference Room</label>
+        <select
+          id="roomId"
+          formControlName="roomId"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="form.get('roomId')?.invalid && form.get('roomId')?.touched"
+          [attr.aria-invalid]="form.get('roomId')?.invalid && form.get('roomId')?.touched"
+        >
+          <option value="" disabled>Select a conference room</option>
+          @for (room of rooms(); track room.id) {
+            <option [value]="room.id">{{ room.name }}</option>
+          }
+        </select>
+        @if (meetingService.roomsError(); as roomsError) {
+          <span class="error-text">{{ roomsError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="meetingService.loadRooms(true)">Retry room loading</button>
+        } @else if (rooms().length === 0 && !meetingService.roomsLoading()) {
+          <span class="helper-note">No rooms are configured yet. Ask a Super Admin to add a room.</span>
+        }
+        @if (form.get('roomId')?.invalid && form.get('roomId')?.touched) {
+          <span class="error-text">Please select a conference room.</span>
+        }
+      </div>
+
+      <!-- Running Project Name Selection -->
+      <div class="form-group full-width">
+        <div class="label-row">
+          <label for="projectName" class="form-label required">Project Name</label>
+          @if (authService.isSuperAdmin()) {
+            <a routerLink="/admin/approvals" class="manage-projects-link">
+              Manage running projects →
+            </a>
+          }
+        </div>
+        <select
+          id="projectName"
+          formControlName="projectName"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="form.get('projectName')?.invalid && form.get('projectName')?.touched"
+          [attr.aria-invalid]="form.get('projectName')?.invalid && form.get('projectName')?.touched"
+        >
+          <option value="" disabled>
+            {{
+              projectService.loading() && projectOptions().length === 0
+                ? 'Loading running projects...'
+                : 'Select a running project'
+            }}
+          </option>
+          @for (projectName of projectOptions(); track projectName) {
+            <option [value]="projectName">{{ projectName }}</option>
+          }
+        </select>
+        @if (projectService.error(); as projectErr) {
+          <span class="error-text">{{ projectErr }}</span>
+        } @else if (!projectService.loading() && projectOptions().length === 0) {
+          <span class="helper-note">
+            No currently running projects available. Ask a Super Admin to add one.
+          </span>
+        }
+        @if (form.get('projectName')?.invalid && form.get('projectName')?.touched) {
+          <span class="error-text">Please select a project name.</span>
+        }
+      </div>
+
+      <!-- Separate Date Field (DD-MM-YYYY) -->
+      <div class="form-group full-width">
+        <label for="meetingDate" class="form-label required">Meeting Date</label>
+        <input
+          id="meetingDate"
+          type="date"
+          formControlName="meetingDate"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched"
+          [attr.aria-invalid]="form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched"
+        />
+        @if (form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched) {
+          <span class="error-text">Meeting date is required.</span>
+        }
+      </div>
+
+      <!-- Room Schedule Preview for Selected Date -->
+      @if (selectedRoomId() && selectedDate()) {
+        <div class="form-group full-width">
+          <div class="schedule-reference-box" aria-live="polite">
+            <div class="reference-header">
+              <strong>Existing Bookings on {{ selectedDate() }} ({{ masterData.timezoneLabel() }})</strong>
+              <span class="office-hours-tag">Timezone: {{ masterData.timezoneLabel() }}</span>
+            </div>
+            @if (meetingService.loading()) {
+              <p class="reference-empty">Loading existing bookings...</p>
+            } @else if (scheduleError(); as scheduleErr) {
+              <p class="error-text">{{ scheduleErr }}</p>
+              <button type="button" class="btn btn-secondary btn-sm" (click)="retryScheduleLoad()">Retry schedule loading</button>
+            } @else if (dayMeetingsForSelection().length === 0) {
+              <p class="reference-empty">No confirmed or pending bookings for this date — all time slots are open.</p>
+            } @else {
+              <ul class="reference-list">
+                @for (item of dayMeetingsForSelection(); track item.id) {
+                  <li class="reference-item">
+                    <span class="ref-time">
+                      {{ item.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} – {{ item.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }}
+                    </span>
+                    <span class="ref-title">{{ item.projectName }}</span>
+                    <span
+                      class="status-pill"
+                      [class.status-pending]="item.status === 'PENDING'"
+                      [class.status-confirmed]="item.status === 'CONFIRMED'"
+                    >
+                      {{ item.status }}
+                    </span>
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- Manual Time Entry: From Time -->
+      <div class="form-group half-width">
+        <label for="fromTime" class="form-label required">From Time ({{ masterData.timezoneLabel() }})</label>
+        <input
+          id="fromTime"
+          type="time"
+          formControlName="fromTime"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="
+            (form.get('fromTime')?.invalid && form.get('fromTime')?.touched) ||
+            ((form.hasError('invalidTimeRange') || form.hasError('crossDayBooking')) &&
+              form.get('fromTime')?.touched &&
+              form.get('toTime')?.touched)
+          "
+          [attr.aria-invalid]="
+            (form.get('fromTime')?.invalid && form.get('fromTime')?.touched) ||
+            ((form.hasError('invalidTimeRange') || form.hasError('crossDayBooking')) &&
+              form.get('fromTime')?.touched &&
+              form.get('toTime')?.touched)
+          "
+        />
+        @if (form.get('fromTime')?.invalid && form.get('fromTime')?.touched) {
+          <span class="error-text">Start time is required.</span>
+        }
+      </div>
+
+      <!-- Manual Time Entry: To Time -->
+      <div class="form-group half-width">
+        <label for="toTime" class="form-label required">To Time ({{ masterData.timezoneLabel() }})</label>
+        <input
+          id="toTime"
+          type="time"
+          formControlName="toTime"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="
+            (form.get('toTime')?.invalid && form.get('toTime')?.touched) ||
+            ((form.hasError('invalidTimeRange') || form.hasError('crossDayBooking')) &&
+              form.get('fromTime')?.touched &&
+              form.get('toTime')?.touched)
+          "
+          [attr.aria-invalid]="
+            (form.get('toTime')?.invalid && form.get('toTime')?.touched) ||
+            ((form.hasError('invalidTimeRange') || form.hasError('crossDayBooking')) &&
+              form.get('fromTime')?.touched &&
+              form.get('toTime')?.touched)
+          "
+        />
+        @if (form.get('toTime')?.invalid && form.get('toTime')?.touched) {
+          <span class="error-text">End time is required.</span>
+        } @else if (
+          form.hasError('invalidTimeRange') &&
+          form.get('fromTime')?.touched &&
+          form.get('toTime')?.touched
+        ) {
+          <span class="error-text">To Time must be greater than From Time.</span>
+        } @else if (
+          form.hasError('crossDayBooking') &&
+          form.get('fromTime')?.touched &&
+          form.get('toTime')?.touched
+        ) {
+          <span class="error-text">Meeting must start and end on the same calendar day.</span>
+        }
+      </div>
+
+      <!-- Lead Name -->
+      <div
+        class="form-group"
+        [class.full-width]="!authService.isSuperAdmin()"
+        [class.half-width]="authService.isSuperAdmin()"
+      >
+        <label for="leadName" class="form-label required">Meeting Lead Name</label>
+        <input
+          id="leadName"
+          type="text"
+          formControlName="leadName"
+          placeholder="e.g. Sakshi"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="form.get('leadName')?.invalid && form.get('leadName')?.touched"
+          [attr.aria-invalid]="form.get('leadName')?.invalid && form.get('leadName')?.touched"
+        />
+        @if (form.get('leadName')?.touched) {
+          @if (form.get('leadName')?.hasError('required')) {
+            <span class="error-text">Lead name is required.</span>
+          } @else if (
+            form.get('leadName')?.hasError('trimmedMinLength') ||
+            form.get('leadName')?.hasError('minlength')
+          ) {
+            <span class="error-text">Lead name must be at least 2 characters.</span>
+          } @else if (form.get('leadName')?.hasError('maxlength')) {
+            <span class="error-text">Lead name cannot exceed 100 characters.</span>
+          }
+        }
+      </div>
+
+      <!-- Approval Status (Super Admin only; Employee requests default to PENDING automatically) -->
+      @if (authService.isSuperAdmin()) {
+        <div class="form-group half-width">
+          <label for="status" class="form-label required">Approval Status</label>
+          <select
+            id="status"
+            formControlName="status"
+            class="form-control"
+            aria-required="true"
+            [class.is-invalid]="form.get('status')?.invalid && form.get('status')?.touched"
+            [attr.aria-invalid]="form.get('status')?.invalid && form.get('status')?.touched"
+          >
+            @for (st of statusOptions(); track st.code) {
+              <option [value]="st.code">{{ st.label }}</option>
+            }
+          </select>
+          @if (statusOptions().length === 0) {
+            <span class="error-text">Approval statuses are not configured. Contact a Super Admin.</span>
+          }
+        </div>
+      }
+
+      <!-- Meeting Type Selection (replaces free-text description; stored in Supabase meetings.description) -->
+      <div class="form-group full-width">
+        <label for="meetingType" class="form-label required">Meeting Type</label>
+        <select
+          id="meetingType"
+          formControlName="meetingType"
+          class="form-control"
+          aria-required="true"
+          [class.is-invalid]="form.get('meetingType')?.invalid && form.get('meetingType')?.touched"
+          [attr.aria-invalid]="form.get('meetingType')?.invalid && form.get('meetingType')?.touched"
+        >
+          <option value="" disabled>Select meeting type</option>
+          @for (option of meetingTypeOptions(); track option.code) {
+            <option [value]="option.code">{{ option.label }}</option>
+          }
+        </select>
+        @if (form.get('meetingType')?.invalid && form.get('meetingType')?.touched) {
+          <span class="error-text">Please select a meeting type.</span>
+        }
+        @if (meetingTypeOptions().length === 0 && masterData.loading()) {
+          <span class="helper-note">Loading meeting types...</span>
+        } @else if (meetingTypeOptions().length === 0 && masterData.error(); as masterDataError) {
+          <span class="error-text">{{ masterDataError }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="retryMasterDataLoad()">Retry configuration loading</button>
+        } @else if (meetingTypeOptions().length === 0) {
+          <span class="helper-note">No meeting types are configured. Ask a Super Admin to add one.</span>
+        }
+      </div>
+
+      @if (isOtherMeetingType()) {
+        <div class="form-group full-width">
+          <label for="otherReason" class="form-label required">Reason for Meeting</label>
+          <textarea
+            id="otherReason"
+            formControlName="otherReason"
+            rows="3"
+            placeholder="Enter your reason for acquiring the meeting room"
+            class="form-control"
+            aria-required="true"
+            [class.is-invalid]="form.get('otherReason')?.invalid && form.get('otherReason')?.touched"
+            [attr.aria-invalid]="form.get('otherReason')?.invalid && form.get('otherReason')?.touched"
+          ></textarea>
+          @if (form.get('otherReason')?.touched) {
+            @if (form.get('otherReason')?.hasError('required')) {
+              <span class="error-text">Please enter your reason for acquiring the meeting.</span>
+            } @else if (
+              form.get('otherReason')?.hasError('trimmedMinLength') ||
+              form.get('otherReason')?.hasError('minlength')
+            ) {
+              <span class="error-text">Reason must be at least 5 characters.</span>
+            } @else if (form.get('otherReason')?.hasError('maxlength')) {
+              <span class="error-text">Reason cannot exceed 500 characters.</span>
+            }
+          }
+        </div>
+      }
+    </div>
+
+    <!-- Actions / Submit -->
+    <div class="form-actions">
+      <a routerLink="/meetings" class="btn btn-secondary">Cancel</a>
+      <button
+        type="submit"
+        class="btn btn-primary"
+        [disabled]="form.disabled || isSubmitting()"
+      >
+        @if (isSubmitting()) {
+          <span class="spinner-sm" aria-hidden="true"></span>
+          {{ isEditMode() ? 'Updating request...' : 'Submitting request...' }}
+        } @else {
+          {{
+            isEditMode()
+              ? 'Update Meeting'
+              : authService.isSuperAdmin()
+                ? 'Schedule Meeting'
+                : 'Send Booking Request'
+          }}
+        }
+      </button>
+    </div>
+  </form>
+</div>

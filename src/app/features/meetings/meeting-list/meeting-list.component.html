@@ -1,0 +1,299 @@
+<div class="meetings-page">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Scheduled Meetings & Requests</h1>
+      <p class="page-subtitle">
+        Manage room requests, review approval decisions, and view confirmed {{ masterData.timezoneLabel() }} schedules
+      </p>
+    </div>
+    <div class="header-actions">
+      <button
+        type="button"
+        class="btn btn-outline-primary"
+        [disabled]="filteredMeetings().length === 0"
+        (click)="onExportExcel()"
+        aria-label="Download filtered meetings as Excel"
+      >
+        ⬇ Export Excel ({{ filteredMeetings().length }})
+      </button>
+      <a routerLink="/meetings/new" class="btn btn-primary">+ Request Booking</a>
+    </div>
+  </div>
+
+  @if (feedbackMessage(); as msg) {
+    <div
+      class="feedback-alert"
+      [class.alert-success]="msg.type === 'success'"
+      [class.alert-error]="msg.type === 'error'"
+    >
+      {{ msg.text }}
+    </div>
+  }
+
+  @if (meetingService.error()) {
+    <div class="error-banner">
+      <p>{{ meetingService.error() }}</p>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="ngOnInit()">Retry</button>
+    </div>
+  }
+
+  @if (meetingService.roomsError(); as roomsError) {
+    <div class="error-banner" role="alert">
+      <p>{{ roomsError }}</p>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="meetingService.loadRooms(true)">Retry room loading</button>
+    </div>
+  }
+
+  <!-- Filters Toolbar -->
+  <div class="filters-card">
+    <div class="filter-group">
+      <label for="roomFilter" class="filter-label">Conference Room</label>
+      <select
+        id="roomFilter"
+        class="form-select"
+        [ngModel]="roomFilter()"
+        (ngModelChange)="onRoomFilterChange($event)"
+      >
+        <option value="ALL">All Rooms</option>
+        @for (room of rooms(); track room.id) {
+          <option [value]="room.id">{{ room.name }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label for="statusFilter" class="filter-label">Booking Status</label>
+      <select
+        id="statusFilter"
+        class="form-select"
+        [ngModel]="statusFilter()"
+        (ngModelChange)="onStatusFilterChange($event)"
+      >
+        <option value="ALL">All Statuses</option>
+        @for (status of statusOptions(); track status.code) {
+          <option [value]="status.code">{{ status.label }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="filter-group">
+      <label for="dateFilter" class="filter-label">Filter by Date ({{ masterData.timezoneLabel() }})</label>
+      <input
+        id="dateFilter"
+        type="date"
+        class="form-input"
+        [ngModel]="dateFilter()"
+        (ngModelChange)="onDateFilterChange($event)"
+      />
+    </div>
+
+    @if (roomFilter() !== 'ALL' || statusFilter() !== 'ALL' || dateFilter() !== '') {
+      <div class="filter-action">
+        <button type="button" class="btn btn-secondary" (click)="resetFilters()">
+          Clear Filters
+        </button>
+      </div>
+    }
+  </div>
+
+  <!-- Loading State -->
+  @if (meetingService.loading() && meetingService.meetings().length === 0) {
+    <div class="loading-state">
+      <span class="spinner"></span>
+      <p>Loading scheduled meetings...</p>
+    </div>
+  }
+
+  <!-- Meetings Table / Responsive Cards -->
+  @if (filteredMeetings().length > 0) {
+    <div class="table-container">
+      <table class="meetings-table">
+        <thead>
+          <tr>
+            <th>Room</th>
+            <th>Project</th>
+            <th>Date ({{ masterData.timezoneLabel() }})</th>
+            <th>Time Window ({{ masterData.timezoneLabel() }})</th>
+            <th>Lead</th>
+            <th>Status</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (meeting of paginatedMeetings(); track meeting.id) {
+            <tr [class.row-cancelled]="meeting.status === 'CANCELLED' || meeting.status === 'REJECTED'">
+              <td data-label="Room">
+                <span class="room-pill">{{ getRoomName(meeting.roomId) }}</span>
+              </td>
+              <td data-label="Project">
+                <strong class="project-name">{{ meeting.projectName }}</strong>
+                @if (meeting.status === 'REJECTED' && meeting.rejectionReason) {
+                  <div class="rejection-note">Reason: {{ meeting.rejectionReason }}</div>
+                }
+              </td>
+              <td data-label="Date">
+                {{ meeting.fromTime | date: 'dd-MM-yyyy':masterData.datePipeTimezone() }}
+              </td>
+              <td data-label="Time">
+                <span class="time-range">
+                  {{ meeting.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} – {{ meeting.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }}
+                </span>
+              </td>
+              <td data-label="Lead">
+                {{ meeting.leadName }}
+              </td>
+              <td data-label="Status">
+                <span
+                  class="status-pill"
+                  [class.status-pending]="meeting.status === 'PENDING'"
+                  [class.status-confirmed]="meeting.status === 'CONFIRMED'"
+                  [class.status-rejected]="meeting.status === 'REJECTED'"
+                  [class.status-cancelled]="meeting.status === 'CANCELLED'"
+                >
+                  {{ getStatusLabel(meeting.status) }}
+                </span>
+              </td>
+              <td data-label="Actions" class="actions-cell">
+                <div class="action-buttons">
+                  <a [routerLink]="['/meetings', meeting.id]" class="btn-action btn-view" title="View Details">
+                    View
+                  </a>
+                  @if (canEdit(meeting)) {
+                    <a [routerLink]="['/meetings', meeting.id, 'edit']" class="btn-action btn-edit" title="Edit Meeting">
+                      Edit
+                    </a>
+                  } @else if (canSeeEditOption(meeting)) {
+                    <button
+                      type="button"
+                      class="btn-action btn-edit"
+                      disabled
+                      aria-disabled="true"
+                      title="Editing is only enabled while the request is pending"
+                    >
+                      Edit
+                    </button>
+                  }
+                  @if (canCancel(meeting)) {
+                    <button
+                      type="button"
+                      class="btn-action btn-cancel"
+                      (click)="onCancelMeeting(meeting)"
+                      title="Cancel Booking"
+                    >
+                      Cancel
+                    </button>
+                  } @else if (canSeeCancelOption(meeting)) {
+                    <button
+                      type="button"
+                      class="btn-action btn-cancel"
+                      disabled
+                      aria-disabled="true"
+                      title="Past meetings cannot be cancelled"
+                    >
+                      Cancel
+                    </button>
+                  }
+                  @if (canDelete(meeting)) {
+                    <button
+                      type="button"
+                      class="btn-action btn-delete"
+                      (click)="onDeleteMeeting(meeting)"
+                      title="Delete permanently"
+                    >
+                      Delete
+                    </button>
+                  }
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <nav class="pagination-bar" aria-label="Meetings pagination">
+      <div class="pagination-summary">
+        <span>
+          Showing <strong>{{ paginationRange().start }}–{{ paginationRange().end }}</strong> of
+          <strong>{{ paginationRange().total }}</strong> meetings
+        </span>
+        <label class="page-size-control" for="pageSizeSelect">
+          <span>Rows per page:</span>
+          <select
+            id="pageSizeSelect"
+            class="page-size-select"
+            [ngModel]="pageSize()"
+            (ngModelChange)="onPageSizeChange($event)"
+          >
+            @for (size of pageSizeOptions(); track size) {
+              <option [value]="size">{{ size }}</option>
+            }
+          </select>
+        </label>
+      </div>
+
+      <div class="pagination-controls">
+        <button
+          type="button"
+          class="page-btn"
+          [disabled]="safeCurrentPage() <= 1"
+          (click)="goToPage(safeCurrentPage() - 1)"
+        >
+          ← Prev
+        </button>
+
+        @for (item of visiblePages(); track $index) {
+          @if (item === 'ellipsis') {
+            <span class="page-ellipsis" aria-hidden="true">…</span>
+          } @else {
+            <button
+              type="button"
+              class="page-btn"
+              [class.active]="item === safeCurrentPage()"
+              [attr.aria-current]="item === safeCurrentPage() ? 'page' : null"
+              (click)="goToPage(item)"
+            >
+              {{ item }}
+            </button>
+          }
+        }
+
+        <button
+          type="button"
+          class="page-btn"
+          [disabled]="safeCurrentPage() >= totalPages()"
+          (click)="goToPage(safeCurrentPage() + 1)"
+        >
+          Next →
+        </button>
+      </div>
+    </nav>
+  } @else if (!meetingService.loading()) {
+    <div class="empty-state">
+      <p class="empty-title">No meetings match your criteria</p>
+      <p class="empty-subtitle">
+        @if (roomFilter() !== 'ALL' || statusFilter() !== 'ALL' || dateFilter() !== '') {
+          Try clearing or adjusting your active filters.
+        } @else {
+          Get started by sending a conference room booking request.
+        }
+      </p>
+      @if (roomFilter() !== 'ALL' || statusFilter() !== 'ALL' || dateFilter() !== '') {
+        <button type="button" class="btn btn-secondary" (click)="resetFilters()">Reset Filters</button>
+      } @else {
+        <div class="header-actions">
+      <button
+        type="button"
+        class="btn btn-outline-primary"
+        [disabled]="filteredMeetings().length === 0"
+        (click)="onExportExcel()"
+        aria-label="Download filtered meetings as Excel"
+      >
+        ⬇ Export Excel ({{ filteredMeetings().length }})
+      </button>
+      <a routerLink="/meetings/new" class="btn btn-primary">+ Request Booking</a>
+    </div>
+      }
+    </div>
+  }
+</div>

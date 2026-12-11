@@ -1,0 +1,147 @@
+<div class="meeting-details-page">
+  <div class="page-header">
+    <a routerLink="/meetings" class="back-link">← Back to Meetings</a>
+  </div>
+
+  @if (feedbackMessage(); as msg) {
+    <div
+      class="feedback-alert"
+      [class.alert-success]="msg.type === 'success'"
+      [class.alert-error]="msg.type === 'error'"
+    >
+      {{ msg.text }}
+    </div>
+  }
+
+  @if (errorMessage(); as error) {
+    <div class="error-card">
+      <h2>Error Loading Meeting</h2>
+      <p>{{ error }}</p>
+      <a routerLink="/meetings" class="btn btn-secondary">Back to Meetings List</a>
+    </div>
+  }
+
+  @if (detailsLoading() && !meeting()) {
+    <div class="loading-state">
+      <span class="spinner"></span>
+      <p>Loading meeting details...</p>
+    </div>
+  }
+
+  @if (meeting(); as m) {
+    <div
+      class="details-card"
+      [class.card-cancelled]="m.status === 'CANCELLED' || m.status === 'REJECTED'"
+    >
+      <div class="card-header">
+        <div class="header-main">
+          <span class="room-tag">{{ roomName() }}</span>
+          <h1 class="project-title">{{ m.projectName }}</h1>
+        </div>
+        <span
+          class="status-pill"
+          [class.status-pending]="m.status === 'PENDING'"
+          [class.status-confirmed]="m.status === 'CONFIRMED'"
+          [class.status-rejected]="m.status === 'REJECTED'"
+          [class.status-cancelled]="m.status === 'CANCELLED'"
+        >
+          {{ masterData.getStatusLabel(m.status) }}
+        </span>
+      </div>
+
+      <div class="details-grid">
+        <div class="detail-item">
+          <span class="detail-label">Conference Room</span>
+          <strong class="detail-value">{{ roomName() }}</strong>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Meeting Lead</span>
+          <strong class="detail-value">{{ m.leadName }}</strong>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Meeting Date ({{ masterData.timezoneLabel() }})</span>
+          <strong class="detail-value">{{ m.fromTime | date: 'dd-MM-yyyy':masterData.datePipeTimezone() }}</strong>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Time Window ({{ masterData.timezoneLabel() }})</span>
+          <strong class="detail-value">
+            {{ m.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} – {{ m.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }} {{ masterData.timezoneLabel() }}
+          </strong>
+        </div>
+
+        @if (m.status === 'REJECTED' && m.rejectionReason) {
+          <div class="detail-item full-width">
+            <span class="detail-label">Rejection Reason</span>
+            <p class="detail-description">{{ m.rejectionReason }}</p>
+          </div>
+        }
+
+        <div class="detail-item full-width">
+          <span class="detail-label">Description</span>
+          <p class="detail-description">{{ m.description }}</p>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Record Created ({{ masterData.timezoneLabel() }})</span>
+          <span class="detail-timestamp">{{ m.createdAt | date: 'dd-MM-yyyy, hh:mm a':masterData.datePipeTimezone() }} {{ masterData.timezoneLabel() }}</span>
+        </div>
+
+        <div class="detail-item">
+          <span class="detail-label">Last Updated ({{ masterData.timezoneLabel() }})</span>
+          <span class="detail-timestamp">{{ m.updatedAt | date: 'dd-MM-yyyy, hh:mm a':masterData.datePipeTimezone() }} {{ masterData.timezoneLabel() }}</span>
+        </div>
+      </div>
+
+      <div class="card-footer">
+        <div class="footer-left">
+          <a routerLink="/meetings" class="btn btn-secondary">Back to Meetings</a>
+        </div>
+        <div class="footer-actions">
+          @if (canEdit()) {
+            <a [routerLink]="['/meetings', m.id, 'edit']" class="btn btn-outline-primary">
+              Edit Meeting
+            </a>
+          } @else if (canSeeEditOption()) {
+            <button
+              type="button"
+              class="btn btn-outline-primary"
+              disabled
+              aria-disabled="true"
+              title="Editing is only enabled while the request is pending"
+            >
+              Edit Meeting
+            </button>
+          }
+          @if (canCancel()) {
+            <button type="button" class="btn btn-outline-warning" (click)="onCancel()">
+              Cancel Meeting
+            </button>
+          } @else if (canSeeCancelOption()) {
+            <button
+              type="button"
+              class="btn btn-outline-warning"
+              disabled
+              aria-disabled="true"
+              title="Past meetings cannot be cancelled"
+            >
+              Cancel Meeting
+            </button>
+          }
+          @if (m.status === 'CANCELLED') {
+            <span class="cancelled-notice">This meeting has been cancelled.</span>
+          } @else if (m.status === 'REJECTED') {
+            <span class="cancelled-notice">This booking request was rejected by Super Admin.</span>
+          }
+          @if (canDelete()) {
+            <button type="button" class="btn btn-danger" (click)="onDelete()">
+              Delete Meeting
+            </button>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>

@@ -1,0 +1,144 @@
+<div class="dashboard-page">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Conference Room Dashboard</h1>
+      <p class="page-subtitle">
+        Real-time room availability ({{ masterData.timezoneLabel() }})
+      </p>
+    </div>
+    <a routerLink="/meetings/new" class="btn btn-primary">+ Request Room Booking</a>
+  </div>
+
+  @if (authService.isSuperAdmin() && pendingMeetings() > 0) {
+    <div class="admin-alert-banner" role="status">
+      <span>
+        <strong>{{ pendingMeetings() }}</strong> employee booking request(s) await your approval.
+      </span>
+      <a routerLink="/admin/approvals" class="btn btn-primary btn-sm">Review Queue</a>
+    </div>
+  }
+
+  @if (meetingService.loading() && meetingService.meetings().length === 0) {
+    <div class="loading-state">
+      <span class="spinner"></span>
+      <p>Loading meetings...</p>
+    </div>
+  }
+
+  @if (meetingService.error()) {
+    <div class="error-banner">
+      <p>{{ meetingService.error() }}</p>
+      <button type="button" class="btn btn-secondary btn-sm" (click)="ngOnInit()">Retry</button>
+    </div>
+  }
+
+  <!-- Conference Rooms Availability Section -->
+  <section class="section">
+    <h2 class="section-title">Conference Rooms Availability</h2>
+    @if (meetingService.roomsError(); as roomsError) {
+      <div class="error-banner" role="alert">
+        <p>{{ roomsError }}</p>
+        <button type="button" class="btn btn-secondary btn-sm" (click)="meetingService.loadRooms(true)">Retry</button>
+      </div>
+    } @else if (meetingService.roomsLoading() && rooms().length === 0) {
+      <p class="empty-card">Loading configured rooms...</p>
+    } @else if (rooms().length === 0) {
+      <p class="empty-card">No rooms are configured yet. Ask a Super Admin to add rooms.</p>
+    }
+    <div class="rooms-grid">
+      @for (roomStatus of roomStatuses(); track roomStatus.roomId) {
+        <div
+          class="room-card"
+          [class.room-available]="roomStatus.isAvailable"
+          [class.room-unavailable]="!roomStatus.isAvailable"
+        >
+          <div class="room-card-header">
+            <div>
+              <h3 class="room-name">{{ roomStatus.roomName }}</h3>
+              <span class="room-id-tag">Room ID: {{ roomStatus.roomId }}</span>
+            </div>
+            <span
+              class="availability-badge"
+              [class.badge-available]="roomStatus.isAvailable"
+              [class.badge-unavailable]="!roomStatus.isAvailable"
+            >
+              {{ roomStatus.isAvailable ? 'AVAILABLE' : 'UNAVAILABLE' }}
+            </span>
+          </div>
+
+          <div class="room-card-body">
+            @if (roomStatus.activeMeeting; as active) {
+              <div class="active-meeting-box">
+                <span class="status-label">Currently in progress:</span>
+                <strong class="meeting-title">{{ active.projectName }}</strong>
+                <p class="meeting-meta">
+                  <span>Lead: {{ active.leadName }}</span>
+                  <span>Until: {{ active.toTime | date: 'hh:mm a':masterData.datePipeTimezone() }}</span>
+                </p>
+                <a [routerLink]="['/meetings', active.id]" class="view-link">View Meeting Details →</a>
+              </div>
+            } @else {
+              <div class="free-box">
+                <span class="free-icon">✓</span>
+                <p class="free-text">Room is currently free</p>
+                @if (roomStatus.nextMeeting; as next) {
+                  <p class="next-meeting-text">
+                    Next confirmed: <strong>{{ next.projectName }}</strong> at {{ next.fromTime | date: 'hh:mm a':masterData.datePipeTimezone() }} ({{ masterData.timezoneLabel() }})
+                  </p>
+                } @else {
+                  <p class="next-meeting-text">No confirmed upcoming bookings</p>
+                }
+              </div>
+            }
+          </div>
+
+          <div class="room-card-footer">
+            <a
+              [routerLink]="['/meetings/new']"
+              [queryParams]="{ roomId: roomStatus.roomId }"
+              class="btn btn-outline"
+            >
+              Request {{ roomStatus.roomName }}
+            </a>
+          </div>
+        </div>
+      }
+    </div>
+  </section>
+
+  <!-- Summary Metrics Section -->
+  <section class="section">
+    <h2 class="section-title">Meetings Summary</h2>
+    <div class="metrics-grid">
+      <div class="metric-card total">
+        <span class="metric-label">Total Requests</span>
+        <span class="metric-value">{{ totalMeetings() }}</span>
+        <span class="metric-desc">All recorded bookings</span>
+      </div>
+
+      <div class="metric-card pending">
+        <span class="metric-label">Pending Approval</span>
+        <span class="metric-value">{{ pendingMeetings() }}</span>
+        <span class="metric-desc">Awaiting Super Admin</span>
+      </div>
+
+      <div class="metric-card upcoming">
+        <span class="metric-label">Upcoming Confirmed</span>
+        <span class="metric-value">{{ upcomingMeetings() }}</span>
+        <span class="metric-desc">Approved future sessions</span>
+      </div>
+
+      <div class="metric-card confirmed">
+        <span class="metric-label">Confirmed Total</span>
+        <span class="metric-value">{{ confirmedMeetings() }}</span>
+        <span class="metric-desc">Accepted slots</span>
+      </div>
+
+      <div class="metric-card cancelled">
+        <span class="metric-label">Cancelled / Rejected</span>
+        <span class="metric-value">{{ cancelledMeetings() }}</span>
+        <span class="metric-desc">Inactive slots</span>
+      </div>
+    </div>
+  </section>
+</div>
