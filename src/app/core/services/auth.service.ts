@@ -1,12 +1,101 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { UserProfile } from '../models/meeting.model';
+import { withTimeout } from '../utils/async.util';
 import { SupabaseService } from './supabase.service';
 
 export interface AuthActionResult {
   success: boolean;
   needsEmailConfirmation?: boolean;
   error?: string;
+}
+
+export interface UpdateProfileOptions {
+  removeAvatar?: boolean;
+  maxPhotoSizeMb?: number;
+}
+
+export interface ProfilePhotoValidationResult {
+  valid: boolean;
+  extension?: 'png' | 'jpg' | 'webp';
+  error?: string;
+}
+
+const PROFILE_PHOTO_BUCKET = 'profile-photos';
+const DEFAULT_MAX_PROFILE_PHOTO_MB = 5;
+const ALLOWED_PROFILE_PHOTO_EXTENSIONS: Record<string, 'png' | 'jpg' | 'webp'> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+};
+
+/**
+ * Validates profile photo type and size using an explicit MIME allowlist.
+ */
+export function validateProfilePhotoFile(
+  file: File,
+  maxSizeMb = DEFAULT_MAX_PROFILE_PHOTO_MB
+): ProfilePhotoValidationResult {
+  const safeMaxMb =
+    Number.isFinite(maxSizeMb) && maxSizeMb > 0
+      ? maxSizeMb
+      : DEFAULT_MAX_PROFILE_PHOTO_MB;
+  const maxBytes = safeMaxMb * 1024 * 1024;
+  const extension = ALLOWED_PROFILE_PHOTO_EXTENSIONS[file.type];
+  if (!extension) {
+    return {
+      valid: false,
+      error: 'Please select a PNG, JPG, or WebP image.',
+    };
+  }
+  if (file.size <= 0) {
+    return {
+      valid: false,
+      error: 'Selected image file is empty.',
+    };
+  }
+  if (file.size > maxBytes) {
+    return {
+      valid: false,
+      error: `Profile photo must be smaller than ${safeMaxMb} MB.`,
+    };
+  }
+  return { valid: true, extension };
+}
+
+/**
+ * Extracts a storage object path inside the user's own profile-photos folder.
+ */
+export function extractOwnProfilePhotoPath(
+  avatarUrl: string | null | undefined,
+  userId: string
+): string | null {
+  if (!avatarUrl || !userId) {
+    return null;
+  }
+
+  const marker = `/storage/v1/object/public/${PROFILE_PHOTO_BUCKET}/`;
+  const markerIndex = avatarUrl.indexOf(marker);
+  if (markerIndex === -1) {
+    return null;
+  }
+
+  const rawPath = avatarUrl
+    .slice(markerIndex + marker.length)
+    .split('?')[0]
+    .split('#')[0];
+
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    return null;
+  }
+
+  if (!decodedPath.startsWith(`${userId}/`) || decodedPath.includes('..')) {
+    return null;
+  }
+  return decodedPath;
 }
 
 interface ProfileRow {
@@ -68,6 +157,7 @@ export class AuthService {
   );
 
   private initPromise: Promise<void> | null = null;
+  private authListenerRegistered = false;
   private readonly inFlightProfiles = new Map<
     string,
     Promise<UserProfile | null>
@@ -95,30 +185,45 @@ export class AuthService {
 
   private async hydrateSession(): Promise<void> {
     try {
-      const { data, error } = await this.supabase.client.auth.getSession();
-      if (!error && data.session?.user) {
-        this.setCurrentUser(data.session.user);
-        await this.loadProfile(data.session.user.id);
-      }
-
-      this.supabase.client.auth.onAuthStateChange(
-        (event: AuthChangeEvent, session: Session | null) => {
-          if (event === 'PASSWORD_RECOVERY') {
-            this.isRecoveryMode.set(true);
-          }
-          const user = session?.user ?? null;
-          this.setCurrentUser(user);
-          if (user) {
-            void this.loadProfile(user.id);
-          } else {
-            this.currentProfile.set(null);
-            this.isRecoveryMode.set(false);
-          }
-        }
+      const sessionResult = await withTimeout(
+        this.supabase.client.auth.getSession(),
+        8000,
+        null
       );
+      if (sessionResult && !sessionResult.error && sessionResult.data.session?.user) {
+        const user = sessionResult.data.session.user;
+        this.setCurrentUser(user);
+        await withTimeout(this.loadProfile(user.id), 8000, null);
+      }
     } catch {
       this.setCurrentUser(null);
       this.currentProfile.set(null);
+    } finally {
+      if (!this.authListenerRegistered) {
+        this.authListenerRegistered = true;
+        this.supabase.client.auth.onAuthStateChange(
+          (event: AuthChangeEvent, session: Session | null) => {
+            if (event === 'PASSWORD_RECOVERY') {
+              this.isRecoveryMode.set(true);
+            }
+            const user = session?.user ?? null;
+            this.setCurrentUser(user);
+            if (user) {
+              if (
+                (event === 'INITIAL_SESSION' || event === 'SIGNED_IN') &&
+                this.currentProfile()?.id === user.id &&
+                this.profileLoadedUserId() === user.id
+              ) {
+                return;
+              }
+              void this.loadProfile(user.id);
+            } else {
+              this.currentProfile.set(null);
+              this.isRecoveryMode.set(false);
+            }
+          }
+        );
+      }
     }
   }
 
@@ -139,11 +244,24 @@ export class AuthService {
   }
 
   private async fetchProfile(userId: string): Promise<UserProfile | null> {
-    const { data, error } = await this.supabase.client
+    let { data, error } = await this.supabase.client
       .from('profiles')
       .select('id, full_name, email, role, avatar_url, created_at')
       .eq('id', userId)
       .maybeSingle();
+
+    if (
+      error &&
+      (error.code === '42703' || error.message?.includes('avatar_url'))
+    ) {
+      const legacyResult = await this.supabase.client
+        .from('profiles')
+        .select('id, full_name, email, role, created_at')
+        .eq('id', userId)
+        .maybeSingle();
+      data = legacyResult.data ? { ...legacyResult.data, avatar_url: null } : null;
+      error = legacyResult.error;
+    }
 
     if (error || !data) {
       return null;
@@ -167,7 +285,8 @@ export class AuthService {
 
   async updateProfile(
     fullName: string,
-    avatarFile: File | null = null
+    avatarFile: File | null = null,
+    options: UpdateProfileOptions = {}
   ): Promise<AuthActionResult> {
     const trimmedName = fullName.trim();
     if (trimmedName.length < 2 || trimmedName.length > 100) {
@@ -182,32 +301,34 @@ export class AuthService {
       return { success: false, error: 'You must be signed in.' };
     }
 
+    const previousObjectPath = extractOwnProfilePhotoPath(
+      this.currentProfile()?.avatarUrl,
+      user.id
+    );
+
+    let validatedExtension: 'png' | 'jpg' | 'webp' | undefined;
+    if (avatarFile) {
+      const validation = validateProfilePhotoFile(
+        avatarFile,
+        options.maxPhotoSizeMb
+      );
+      if (!validation.valid) {
+        return { success: false, error: validation.error };
+      }
+      validatedExtension = validation.extension;
+    }
+
     this.loading.set(true);
     let uploadedObjectPath: string | null = null;
     try {
-      let avatarUrl = this.currentProfile()?.avatarUrl ?? null;
+      let avatarUrl = options.removeAvatar
+        ? null
+        : (this.currentProfile()?.avatarUrl ?? null);
 
-      if (avatarFile) {
-        if (!avatarFile.type.startsWith('image/')) {
-          return { success: false, error: 'Please select an image file.' };
-        }
-        if (avatarFile.size > 5 * 1024 * 1024) {
-          return {
-            success: false,
-            error: 'Profile photo must be smaller than 5 MB.',
-          };
-        }
-
-        const extension =
-          avatarFile.name
-            .split('.')
-            .pop()
-            ?.toLowerCase()
-            .replace(/[^a-z0-9]/g, '') ||
-          'jpg';
-        uploadedObjectPath = `${user.id}/${crypto.randomUUID()}.${extension}`;
+      if (avatarFile && validatedExtension) {
+        uploadedObjectPath = `${user.id}/${crypto.randomUUID()}.${validatedExtension}`;
         const { error: uploadError } = await this.supabase.client.storage
-          .from('profile-photos')
+          .from(PROFILE_PHOTO_BUCKET)
           .upload(uploadedObjectPath, avatarFile, {
             cacheControl: '3600',
             upsert: false,
@@ -226,7 +347,7 @@ export class AuthService {
         }
 
         avatarUrl = this.supabase.client.storage
-          .from('profile-photos')
+          .from(PROFILE_PHOTO_BUCKET)
           .getPublicUrl(uploadedObjectPath).data.publicUrl;
       }
 
@@ -241,13 +362,25 @@ export class AuthService {
         let message = error?.message || 'Unable to update profile.';
         if (uploadedObjectPath) {
           const { error: cleanupError } = await this.supabase.client.storage
-            .from('profile-photos')
+            .from(PROFILE_PHOTO_BUCKET)
             .remove([uploadedObjectPath]);
           if (cleanupError) {
             message += ` Uploaded photo cleanup failed: ${cleanupError.message}`;
           }
         }
         return { success: false, error: message };
+      }
+
+      if (
+        (avatarFile || options.removeAvatar) &&
+        previousObjectPath &&
+        previousObjectPath !== uploadedObjectPath &&
+        this.supabase.client.storage
+      ) {
+        await this.supabase.client.storage
+          .from(PROFILE_PHOTO_BUCKET)
+          .remove([previousObjectPath])
+          .catch(() => undefined);
       }
 
       const row = data as ProfileRow;
@@ -394,17 +527,16 @@ export class AuthService {
   }
 
   async signOut(): Promise<void> {
-    this.loading.set(true);
-    try {
-      await this.supabase.client.auth.signOut();
-    } catch {
-      // Clear client state even if remote token revocation fails
-    } finally {
-      this.setCurrentUser(null);
-      this.currentProfile.set(null);
-      this.profileLoadedUserId.set(null);
-      this.isRecoveryMode.set(false);
-      this.loading.set(false);
-    }
+    this.setCurrentUser(null);
+    this.currentProfile.set(null);
+    this.profileLoadedUserId.set(null);
+    this.isRecoveryMode.set(false);
+    this.loading.set(false);
+
+    // Scope logout to this browser tab's isolated session so sibling tabs
+    // remain signed in and UI navigation to /login does not block on network RTT.
+    void Promise.resolve(
+      this.supabase.client.auth.signOut({ scope: 'local' })
+    ).catch(() => undefined);
   }
 }

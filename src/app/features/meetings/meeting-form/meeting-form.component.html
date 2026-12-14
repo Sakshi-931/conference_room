@@ -9,7 +9,9 @@
         {{
           isEditMode()
             ? 'Update room, time reservation, or session details (' + masterData.timezoneLabel() + ')'
-            : 'Choose your date and time window in ' + masterData.timezoneLabel() + '. Super Admin reviews pending requests.'
+            : authService.isSuperAdmin()
+              ? 'Choose your date and time window in ' + masterData.timezoneLabel() + '. Bookings you schedule are auto-confirmed immediately.'
+              : 'Choose your date and time window in ' + masterData.timezoneLabel() + '. Super Admin reviews pending requests.'
         }}
       </p>
     </div>
@@ -57,6 +59,7 @@
           aria-required="true"
           [class.is-invalid]="form.get('roomId')?.invalid && form.get('roomId')?.touched"
           [attr.aria-invalid]="form.get('roomId')?.invalid && form.get('roomId')?.touched"
+          [attr.aria-describedby]="form.get('roomId')?.invalid && form.get('roomId')?.touched ? 'roomId-error' : null"
         >
           <option value="" disabled>Select a conference room</option>
           @for (room of rooms(); track room.id) {
@@ -70,7 +73,7 @@
           <span class="helper-note">No rooms are configured yet. Ask a Super Admin to add a room.</span>
         }
         @if (form.get('roomId')?.invalid && form.get('roomId')?.touched) {
-          <span class="error-text">Please select a conference room.</span>
+          <span id="roomId-error" class="error-text">Please select a conference room.</span>
         }
       </div>
 
@@ -91,6 +94,7 @@
           aria-required="true"
           [class.is-invalid]="form.get('projectName')?.invalid && form.get('projectName')?.touched"
           [attr.aria-invalid]="form.get('projectName')?.invalid && form.get('projectName')?.touched"
+          [attr.aria-describedby]="form.get('projectName')?.invalid && form.get('projectName')?.touched ? 'projectName-error' : null"
         >
           <option value="" disabled>
             {{
@@ -111,7 +115,7 @@
           </span>
         }
         @if (form.get('projectName')?.invalid && form.get('projectName')?.touched) {
-          <span class="error-text">Please select a project name.</span>
+          <span id="projectName-error" class="error-text">Please select a project name.</span>
         }
       </div>
 
@@ -126,9 +130,10 @@
           aria-required="true"
           [class.is-invalid]="form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched"
           [attr.aria-invalid]="form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched"
+          [attr.aria-describedby]="form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched ? 'meetingDate-error' : null"
         />
         @if (form.get('meetingDate')?.invalid && form.get('meetingDate')?.touched) {
-          <span class="error-text">Meeting date is required.</span>
+          <span id="meetingDate-error" class="error-text">Meeting date is required.</span>
         }
       </div>
 
@@ -191,9 +196,10 @@
               form.get('fromTime')?.touched &&
               form.get('toTime')?.touched)
           "
+          [attr.aria-describedby]="form.get('fromTime')?.invalid && form.get('fromTime')?.touched ? 'fromTime-error' : null"
         />
         @if (form.get('fromTime')?.invalid && form.get('fromTime')?.touched) {
-          <span class="error-text">Start time is required.</span>
+          <span id="fromTime-error" class="error-text">Start time is required.</span>
         }
       </div>
 
@@ -218,57 +224,66 @@
               form.get('fromTime')?.touched &&
               form.get('toTime')?.touched)
           "
+          [attr.aria-describedby]="
+            (form.get('toTime')?.invalid && form.get('toTime')?.touched) ||
+            ((form.hasError('invalidTimeRange') || form.hasError('crossDayBooking')) &&
+              form.get('fromTime')?.touched &&
+              form.get('toTime')?.touched)
+              ? 'toTime-error'
+              : null
+          "
         />
         @if (form.get('toTime')?.invalid && form.get('toTime')?.touched) {
-          <span class="error-text">End time is required.</span>
+          <span id="toTime-error" class="error-text">End time is required.</span>
         } @else if (
           form.hasError('invalidTimeRange') &&
           form.get('fromTime')?.touched &&
           form.get('toTime')?.touched
         ) {
-          <span class="error-text">To Time must be greater than From Time.</span>
+          <span id="toTime-error" class="error-text">To Time must be greater than From Time.</span>
         } @else if (
           form.hasError('crossDayBooking') &&
           form.get('fromTime')?.touched &&
           form.get('toTime')?.touched
         ) {
-          <span class="error-text">Meeting must start and end on the same calendar day.</span>
+          <span id="toTime-error" class="error-text">Meeting must start and end on the same calendar day.</span>
         }
       </div>
 
       <!-- Lead Name -->
       <div
         class="form-group"
-        [class.full-width]="!authService.isSuperAdmin()"
-        [class.half-width]="authService.isSuperAdmin()"
+        [class.full-width]="!showApprovalStatusField()"
+        [class.half-width]="showApprovalStatusField()"
       >
         <label for="leadName" class="form-label required">Meeting Lead Name</label>
         <input
           id="leadName"
           type="text"
           formControlName="leadName"
-          placeholder="e.g. Sakshi"
+          placeholder="Enter meeting lead name"
           class="form-control"
           aria-required="true"
           [class.is-invalid]="form.get('leadName')?.invalid && form.get('leadName')?.touched"
           [attr.aria-invalid]="form.get('leadName')?.invalid && form.get('leadName')?.touched"
+          [attr.aria-describedby]="form.get('leadName')?.invalid && form.get('leadName')?.touched ? 'leadName-error' : null"
         />
         @if (form.get('leadName')?.touched) {
           @if (form.get('leadName')?.hasError('required')) {
-            <span class="error-text">Lead name is required.</span>
+            <span id="leadName-error" class="error-text">Lead name is required.</span>
           } @else if (
             form.get('leadName')?.hasError('trimmedMinLength') ||
             form.get('leadName')?.hasError('minlength')
           ) {
-            <span class="error-text">Lead name must be at least 2 characters.</span>
+            <span id="leadName-error" class="error-text">Lead name must be at least 2 characters.</span>
           } @else if (form.get('leadName')?.hasError('maxlength')) {
-            <span class="error-text">Lead name cannot exceed 100 characters.</span>
+            <span id="leadName-error" class="error-text">Lead name cannot exceed 100 characters.</span>
           }
         }
       </div>
 
-      <!-- Approval Status (Super Admin only; Employee requests default to PENDING automatically) -->
-      @if (authService.isSuperAdmin()) {
+      <!-- Approval Status (shown only when Super Admin edits a PENDING request) -->
+      @if (showApprovalStatusField()) {
         <div class="form-group half-width">
           <label for="status" class="form-label required">Approval Status</label>
           <select
@@ -299,6 +314,7 @@
           aria-required="true"
           [class.is-invalid]="form.get('meetingType')?.invalid && form.get('meetingType')?.touched"
           [attr.aria-invalid]="form.get('meetingType')?.invalid && form.get('meetingType')?.touched"
+          [attr.aria-describedby]="form.get('meetingType')?.invalid && form.get('meetingType')?.touched ? 'meetingType-error' : null"
         >
           <option value="" disabled>Select meeting type</option>
           @for (option of meetingTypeOptions(); track option.code) {
@@ -306,7 +322,7 @@
           }
         </select>
         @if (form.get('meetingType')?.invalid && form.get('meetingType')?.touched) {
-          <span class="error-text">Please select a meeting type.</span>
+          <span id="meetingType-error" class="error-text">Please select a meeting type.</span>
         }
         @if (meetingTypeOptions().length === 0 && masterData.loading()) {
           <span class="helper-note">Loading meeting types...</span>
@@ -330,17 +346,18 @@
             aria-required="true"
             [class.is-invalid]="form.get('otherReason')?.invalid && form.get('otherReason')?.touched"
             [attr.aria-invalid]="form.get('otherReason')?.invalid && form.get('otherReason')?.touched"
+            [attr.aria-describedby]="form.get('otherReason')?.invalid && form.get('otherReason')?.touched ? 'otherReason-error' : null"
           ></textarea>
           @if (form.get('otherReason')?.touched) {
             @if (form.get('otherReason')?.hasError('required')) {
-              <span class="error-text">Please enter your reason for acquiring the meeting.</span>
+              <span id="otherReason-error" class="error-text">Please enter your reason for acquiring the meeting.</span>
             } @else if (
               form.get('otherReason')?.hasError('trimmedMinLength') ||
               form.get('otherReason')?.hasError('minlength')
             ) {
-              <span class="error-text">Reason must be at least 5 characters.</span>
+              <span id="otherReason-error" class="error-text">Reason must be at least 5 characters.</span>
             } @else if (form.get('otherReason')?.hasError('maxlength')) {
-              <span class="error-text">Reason cannot exceed 500 characters.</span>
+              <span id="otherReason-error" class="error-text">Reason cannot exceed 500 characters.</span>
             }
           }
         </div>

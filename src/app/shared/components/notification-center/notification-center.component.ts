@@ -1,9 +1,11 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   HostListener,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Router } from '@angular/router';
@@ -26,6 +28,8 @@ export class NotificationCenterComponent {
   private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
 
+  readonly notifTriggerBtn =
+    viewChild<ElementRef<HTMLButtonElement>>('notifTrigger');
   readonly isOpen = signal<boolean>(false);
 
   togglePanel(event: MouseEvent): void {
@@ -41,8 +45,14 @@ export class NotificationCenterComponent {
     void this.notificationService.loadNotifications();
   }
 
-  closePanel(): void {
+  closePanel(restoreFocus = false): void {
+    if (!this.isOpen()) {
+      return;
+    }
     this.isOpen.set(false);
+    if (restoreFocus) {
+      queueMicrotask(() => this.notifTriggerBtn()?.nativeElement.focus());
+    }
   }
 
   async onNotificationClick(item: AppNotification): Promise<void> {
@@ -69,6 +79,8 @@ export class NotificationCenterComponent {
 
   @HostListener('document:keydown.escape')
   onEscapeKey(): void {
-    this.closePanel();
+    if (this.isOpen()) {
+      this.closePanel(true);
+    }
   }
 }

@@ -5,10 +5,16 @@ import { MasterDataService } from './master-data.service';
 import { NotificationService } from './notification.service';
 import { SupabaseService } from './supabase.service';
 
+interface RealtimeNotificationPayload {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  new?: Record<string, unknown>;
+  old?: Record<string, unknown>;
+}
+
 describe('NotificationService', () => {
   let service: NotificationService;
   let fromMock: ReturnType<typeof vi.fn>;
-  let realtimeCallback: ((payload: any) => void) | null;
+  let realtimeCallback: ((payload: RealtimeNotificationPayload) => void) | null;
   let currentUser: ReturnType<typeof signal<{ id: string } | null>>;
 
   const sampleRow = {

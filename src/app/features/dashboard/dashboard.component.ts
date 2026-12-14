@@ -89,34 +89,53 @@ export class DashboardComponent implements OnInit {
         .filter((m) => m.status === 'CANCELLED' || m.status === 'REJECTED').length
   );
 
+  private readonly confirmedByRoom = computed(() => {
+    const byRoom = new Map<
+      string,
+      Array<{ meeting: Meeting; startMs: number; endMs: number }>
+    >();
+
+    for (const meeting of this.meetingService.meetings()) {
+      if (meeting.status !== 'CONFIRMED') {
+        continue;
+      }
+      const entry = {
+        meeting,
+        startMs: Date.parse(meeting.fromTime),
+        endMs: Date.parse(meeting.toTime),
+      };
+      const existing = byRoom.get(meeting.roomId);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        byRoom.set(meeting.roomId, [entry]);
+      }
+    }
+
+    for (const entries of byRoom.values()) {
+      entries.sort((a, b) => a.startMs - b.startMs);
+    }
+
+    return byRoom;
+  });
+
   readonly roomStatuses = computed<RoomDashboardStatus[]>(() => {
     const currentNow = this.now();
-    const meetings = this.meetingService.meetings();
+    const byRoom = this.confirmedByRoom();
 
     return this.rooms().map((room) => {
-      const confirmedMeetings = meetings.filter(
-        (m) => m.roomId === room.id && m.status === 'CONFIRMED'
+      const entries = byRoom.get(room.id) ?? [];
+      const activeEntry = entries.find(
+        (entry) => entry.startMs <= currentNow && entry.endMs > currentNow
       );
-
-      const activeMeeting = confirmedMeetings.find((m) => {
-        const start = new Date(m.fromTime).getTime();
-        const end = new Date(m.toTime).getTime();
-        return start <= currentNow && end > currentNow;
-      });
-
-      const nextMeeting = confirmedMeetings
-        .filter((m) => new Date(m.fromTime).getTime() > currentNow)
-        .sort(
-          (a, b) =>
-            new Date(a.fromTime).getTime() - new Date(b.fromTime).getTime()
-        )[0];
+      const nextEntry = entries.find((entry) => entry.startMs > currentNow);
 
       return {
         roomId: room.id,
         roomName: room.name,
-        isAvailable: !activeMeeting,
-        activeMeeting,
-        nextMeeting,
+        isAvailable: !activeEntry,
+        activeMeeting: activeEntry?.meeting,
+        nextMeeting: nextEntry?.meeting,
       };
     });
   });

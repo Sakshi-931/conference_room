@@ -9,10 +9,27 @@ import { MeetingService } from '../../../core/services/meeting.service';
 import { ProjectService } from '../../../core/services/project.service';
 import { ConferenceRoom, Meeting } from '../../../core/models/meeting.model';
 
+interface FormMeetingServiceMock {
+  rooms: WritableSignal<ConferenceRoom[]>;
+  roomsError: WritableSignal<string | null>;
+  roomsLoading: WritableSignal<boolean>;
+  loadRooms: ReturnType<typeof vi.fn>;
+  activeRooms: WritableSignal<ConferenceRoom[]>;
+  meetings: WritableSignal<Meeting[]>;
+  loading: WritableSignal<boolean>;
+  error: WritableSignal<string | null>;
+  getMeetings: ReturnType<typeof vi.fn>;
+  createMeeting: ReturnType<typeof vi.fn>;
+  updateMeeting: ReturnType<typeof vi.fn>;
+  getMeetingById: ReturnType<typeof vi.fn>;
+  checkAvailability: ReturnType<typeof vi.fn>;
+  checkAvailabilityServer?: ReturnType<typeof vi.fn>;
+}
+
 describe('MeetingFormComponent', () => {
   let component: MeetingFormComponent;
   let fixture: ComponentFixture<MeetingFormComponent>;
-  let meetingServiceMock: Partial<MeetingService>;
+  let meetingServiceMock: FormMeetingServiceMock;
   let router: Router;
 
   const existingMeeting: Meeting = {
@@ -34,17 +51,17 @@ describe('MeetingFormComponent', () => {
       rooms: signal([
         { id: 'room-a', name: 'Conference Room' },
         { id: 'room-b', name: 'Board Room' },
-      ]) as any,
-      roomsError: signal(null) as any,
-      roomsLoading: signal(false) as any,
+      ]),
+      roomsError: signal<string | null>(null),
+      roomsLoading: signal(false),
       loadRooms: vi.fn().mockResolvedValue(undefined),
       activeRooms: signal([
         { id: 'room-a', name: 'Conference Room', isActive: true },
         { id: 'room-b', name: 'Board Room', isActive: true },
-      ]) as any,
-      meetings: vi.fn().mockReturnValue([existingMeeting]) as any,
-      loading: vi.fn().mockReturnValue(false) as any,
-      error: vi.fn().mockReturnValue(null) as any,
+      ]),
+      meetings: signal<Meeting[]>([existingMeeting]),
+      loading: signal(false),
+      error: signal<string | null>(null),
       getMeetings: vi.fn().mockReturnValue(of([existingMeeting])),
       createMeeting: vi.fn().mockReturnValue(of(existingMeeting)),
       updateMeeting: vi.fn().mockReturnValue(of(existingMeeting)),
@@ -112,6 +129,8 @@ describe('MeetingFormComponent', () => {
             timezoneOffset: signal('+05:30'),
             timezoneLabel: signal('IST'),
             datePipeTimezone: signal('+0530'),
+            loading: signal(false),
+            error: signal<string | null>(null),
             load: vi.fn().mockResolvedValue(undefined),
           },
         },
@@ -445,7 +464,7 @@ describe('MeetingFormComponent', () => {
   });
 
   it('should hydrate built-in meeting type cleanly in edit mode when PENDING', () => {
-    (meetingServiceMock.getMeetingById as any).mockReturnValueOnce(
+    meetingServiceMock.getMeetingById.mockReturnValueOnce(
       of({
         ...existingMeeting,
         status: 'PENDING',
@@ -472,7 +491,7 @@ describe('MeetingFormComponent', () => {
       { code: 'OTHER', label: 'Other', requiresCustomReason: true },
     ]);
 
-    (meetingServiceMock.getMeetingById as any).mockReturnValueOnce(
+    meetingServiceMock.getMeetingById.mockReturnValueOnce(
       of({
         ...existingMeeting,
         status: 'PENDING',
@@ -504,7 +523,7 @@ describe('MeetingFormComponent', () => {
     );
   });
 
-  it('should hide Approval Status field for employees and show it only for Super Admin', () => {
+  it('should hide Approval Status field when creating a meeting and auto-confirm Super Admin bookings', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('#status')).toBeNull();
     expect(compiled.textContent).not.toContain('Approval Status');
@@ -515,8 +534,44 @@ describe('MeetingFormComponent', () => {
     authMock.isSuperAdmin.set(true);
     fixture.detectChanges();
 
+    expect(compiled.querySelector('#status')).toBeNull();
+    expect(compiled.textContent).not.toContain('Approval Status');
+    const leadGroup = compiled.querySelector('#leadName')?.closest('.form-group');
+    expect(leadGroup?.classList.contains('full-width')).toBe(true);
+    expect(leadGroup?.classList.contains('half-width')).toBe(false);
+
+    component.form.patchValue({
+      roomId: 'room-b',
+      projectName: 'VG Pay Mobile',
+      meetingDate: '2026-11-20',
+      fromTime: '14:00',
+      toTime: '15:00',
+      meetingType: 'Sprint Planning',
+      leadName: 'Super Admin',
+    });
+    component.onSubmit();
+
+    expect(meetingServiceMock.createMeeting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'CONFIRMED',
+      })
+    );
+
+    // Approval Status appears only when a Super Admin edits a still-PENDING request
+    component.isEditMode.set(true);
+    component.editablePendingEdit.set(true);
+    fixture.detectChanges();
+    const statusOptions = Array.from(
+      compiled.querySelectorAll('select#status option')
+    ).map((el) => el.getAttribute('value'));
     expect(compiled.querySelector('select#status')).toBeTruthy();
-    expect(compiled.textContent).toContain('Approval Status');
+    expect(leadGroup?.classList.contains('half-width')).toBe(true);
+    expect(statusOptions).toEqual(['PENDING', 'CONFIRMED']);
+
+    component.editablePendingEdit.set(false);
+    fixture.detectChanges();
+    expect(compiled.querySelector('select#status')).toBeNull();
+    expect(leadGroup?.classList.contains('full-width')).toBe(true);
   });
 
   it('should render running projects dropdown and reject whitespace-only leadName values', () => {
@@ -543,5 +598,41 @@ describe('MeetingFormComponent', () => {
     expect(component.form.get('projectName')?.hasError('required')).toBe(true);
     expect(component.form.get('leadName')?.hasError('trimmedMinLength')).toBe(true);
     expect(component.form.invalid).toBe(true);
+  });
+
+  it('should re-map meetingType once MasterDataService finishes loading in edit mode and link aria-describedby errors', async () => {
+    const masterMock = TestBed.inject(MasterDataService) as unknown as {
+      meetingTypes: ReturnType<typeof signal>;
+    };
+    masterMock.meetingTypes.set([]);
+    meetingServiceMock.getMeetingById.mockReturnValueOnce(
+      of({
+        ...existingMeeting,
+        status: 'PENDING',
+        description: 'Sprint Planning',
+      })
+    );
+
+    component.isEditMode.set(true);
+    component.editingMeetingId.set('m-exist-1');
+    component.loadMeetingForEdit('m-exist-1');
+    fixture.detectChanges();
+
+    masterMock.meetingTypes.set([
+      { code: 'SPRINT_PLANNING', label: 'Sprint Planning', requiresCustomReason: false },
+      { code: 'OTHER', label: 'Other', requiresCustomReason: true },
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(component.form.get('meetingType')?.value).toBe('SPRINT_PLANNING');
+    expect(component.form.get('otherReason')?.value).toBe('');
+
+    component.form.patchValue({ roomId: '', projectName: '' });
+    component.form.markAllAsTouched();
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('#roomId')?.getAttribute('aria-describedby')).toBe('roomId-error');
+    expect(compiled.querySelector('#projectName')?.getAttribute('aria-describedby')).toBe('projectName-error');
   });
 });

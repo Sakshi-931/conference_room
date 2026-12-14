@@ -236,4 +236,37 @@ describe('LoginComponent', () => {
     expect(navByUrlSpy).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/dashboard']);
   });
+
+  it('should render decorative background image, details and registration note in left panel, and wire tab/error accessibility', () => {
+    const compiled = fixture.nativeElement as HTMLElement;
+    const bgContainer = compiled.querySelector('.auth-bg');
+    const bgImg = compiled.querySelector('img.auth-bg-img') as HTMLImageElement | null;
+
+    expect(bgContainer?.getAttribute('aria-hidden')).toBe('true');
+    expect(bgImg).toBeTruthy();
+    expect(bgImg?.getAttribute('src')).toBe('images/login-bg.jpg');
+    expect(bgImg?.getAttribute('alt')).toBe('');
+    expect(bgImg?.getAttribute('aria-hidden')).toBe('true');
+
+    const hero = compiled.querySelector('.auth-hero');
+    const card = compiled.querySelector('.auth-card');
+    expect(hero).toBeTruthy();
+    expect(hero?.querySelectorAll('.auth-hero-item').length).toBe(3);
+    expect(hero?.querySelectorAll('a, button, input, select, textarea, [tabindex]').length).toBe(0);
+    expect(hero?.querySelector('.auth-note')?.textContent).toContain(
+      'New registrations default to Employee access.'
+    );
+    expect(card?.querySelector('.auth-note')).toBeNull();
+
+    const signInTab = compiled.querySelectorAll('[role="tab"]')[0] as HTMLButtonElement;
+    signInTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    fixture.detectChanges();
+    expect(component.isSignUp()).toBe(true);
+
+    (compiled.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('#fullName')?.getAttribute('aria-describedby')).toBe('fullName-error');
+    expect(compiled.querySelector('#email')?.getAttribute('aria-describedby')).toBe('email-error');
+    expect(compiled.querySelector('#password')?.getAttribute('aria-describedby')).toBe('password-error');
+  });
 });

@@ -9,6 +9,15 @@
     <div class="header-actions">
       <button
         type="button"
+        class="btn btn-secondary"
+        [disabled]="meetingService.loading()"
+        (click)="onRefresh()"
+        aria-label="Refresh meetings list"
+      >
+        ↻ Refresh
+      </button>
+      <button
+        type="button"
         class="btn btn-outline-primary"
         [disabled]="filteredMeetings().length === 0"
         (click)="onExportExcel()"
@@ -177,6 +186,7 @@
                     <button
                       type="button"
                       class="btn-action btn-cancel"
+                      [disabled]="actionBusyId() !== null || meetingService.loading()"
                       (click)="onCancelMeeting(meeting)"
                       title="Cancel Booking"
                     >
@@ -197,8 +207,9 @@
                     <button
                       type="button"
                       class="btn-action btn-delete"
+                      [disabled]="actionBusyId() !== null || meetingService.loading()"
                       (click)="onDeleteMeeting(meeting)"
-                      title="Delete permanently"
+                      title="Delete Meeting"
                     >
                       Delete
                     </button>
@@ -282,6 +293,15 @@
         <button type="button" class="btn btn-secondary" (click)="resetFilters()">Reset Filters</button>
       } @else {
         <div class="header-actions">
+      <button
+        type="button"
+        class="btn btn-secondary"
+        [disabled]="meetingService.loading()"
+        (click)="onRefresh()"
+        aria-label="Refresh meetings list"
+      >
+        ↻ Refresh
+      </button>
       <button
         type="button"
         class="btn btn-outline-primary"

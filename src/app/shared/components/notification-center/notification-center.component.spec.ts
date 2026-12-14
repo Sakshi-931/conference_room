@@ -147,4 +147,20 @@ describe('NotificationCenterComponent', () => {
     finishMarkAsRead();
     await navigation;
   });
+
+  it('should close panel on Escape and restore focus to the trigger button', async () => {
+    const trigger = (fixture.nativeElement as HTMLElement).querySelector(
+      '.notif-trigger'
+    ) as HTMLButtonElement;
+    const focusSpy = vi.spyOn(trigger, 'focus');
+
+    component.togglePanel(new MouseEvent('click'));
+    expect(component.isOpen()).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await Promise.resolve();
+
+    expect(component.isOpen()).toBe(false);
+    expect(focusSpy).toHaveBeenCalled();
+  });
 });

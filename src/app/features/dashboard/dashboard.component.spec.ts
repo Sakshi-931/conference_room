@@ -6,12 +6,30 @@ import { DashboardComponent } from './dashboard.component';
 import { AuthService } from '../../core/services/auth.service';
 import { MasterDataService } from '../../core/services/master-data.service';
 import { MeetingService } from '../../core/services/meeting.service';
-import { Meeting } from '../../core/models/meeting.model';
+import {
+  ConferenceRoom,
+  DashboardSummary,
+  Meeting,
+} from '../../core/models/meeting.model';
+
+interface DashboardMeetingServiceMock {
+  rooms: ReturnType<typeof signal<ConferenceRoom[]>>;
+  roomsError: ReturnType<typeof signal<string | null>>;
+  roomsLoading: ReturnType<typeof signal<boolean>>;
+  loadRooms: ReturnType<typeof vi.fn>;
+  activeRooms: ReturnType<typeof signal<ConferenceRoom[]>>;
+  dashboardSummary: ReturnType<typeof signal<DashboardSummary | null>>;
+  loadDashboardSummary: ReturnType<typeof vi.fn>;
+  meetings: ReturnType<typeof signal<Meeting[]>>;
+  loading: ReturnType<typeof signal<boolean>>;
+  error: ReturnType<typeof signal<string | null>>;
+  getMeetings: ReturnType<typeof vi.fn>;
+}
 
 describe('DashboardComponent', () => {
   let component: DashboardComponent;
   let fixture: ComponentFixture<DashboardComponent>;
-  let meetingServiceMock: Partial<MeetingService>;
+  let meetingServiceMock: DashboardMeetingServiceMock;
 
   const now = Date.now();
   const pastTime = new Date(now - 7200000).toISOString();
@@ -64,19 +82,19 @@ describe('DashboardComponent', () => {
       rooms: signal([
         { id: 'room-a', name: 'Conference Room' },
         { id: 'room-b', name: 'Board Room' },
-      ]) as any,
-      roomsError: signal(null) as any,
-      roomsLoading: signal(false) as any,
+      ]),
+      roomsError: signal<string | null>(null),
+      roomsLoading: signal(false),
       loadRooms: vi.fn().mockResolvedValue(undefined),
       activeRooms: signal([
         { id: 'room-a', name: 'Conference Room', isActive: true },
         { id: 'room-b', name: 'Board Room', isActive: true },
-      ]) as any,
-      dashboardSummary: signal(null) as any,
+      ]),
+      dashboardSummary: signal<DashboardSummary | null>(null),
       loadDashboardSummary: vi.fn().mockResolvedValue(null),
-      meetings: vi.fn().mockReturnValue(mockMeetings) as any,
-      loading: vi.fn().mockReturnValue(false) as any,
-      error: vi.fn().mockReturnValue(null) as any,
+      meetings: signal<Meeting[]>(mockMeetings),
+      loading: signal(false),
+      error: signal<string | null>(null),
       getMeetings: vi.fn().mockReturnValue(of(mockMeetings)),
     };
 

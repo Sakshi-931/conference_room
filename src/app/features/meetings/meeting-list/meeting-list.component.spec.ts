@@ -7,12 +7,28 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { MasterDataService } from '../../../core/services/master-data.service';
 import { MeetingService } from '../../../core/services/meeting.service';
-import { Meeting } from '../../../core/models/meeting.model';
+import {
+  ConferenceRoom,
+  Meeting,
+} from '../../../core/models/meeting.model';
+
+interface ListMeetingServiceMock {
+  rooms: ReturnType<typeof signal<ConferenceRoom[]>>;
+  roomsError: ReturnType<typeof signal<string | null>>;
+  roomsLoading: ReturnType<typeof signal<boolean>>;
+  loadRooms: ReturnType<typeof vi.fn>;
+  meetings: ReturnType<typeof signal<Meeting[]>>;
+  loading: ReturnType<typeof signal<boolean>>;
+  error: ReturnType<typeof signal<string | null>>;
+  getMeetings: ReturnType<typeof vi.fn>;
+  cancelMeeting: ReturnType<typeof vi.fn>;
+  deleteMeeting: ReturnType<typeof vi.fn>;
+}
 
 describe('MeetingListComponent', () => {
   let component: MeetingListComponent;
   let fixture: ComponentFixture<MeetingListComponent>;
-  let meetingServiceMock: Partial<MeetingService>;
+  let meetingServiceMock: ListMeetingServiceMock;
 
   const mockMeetings: Meeting[] = [
     {
@@ -61,13 +77,13 @@ describe('MeetingListComponent', () => {
       rooms: signal([
         { id: 'room-a', name: 'Conference Room' },
         { id: 'room-b', name: 'Board Room' },
-      ]) as any,
-      roomsError: signal(null) as any,
-      roomsLoading: signal(false) as any,
+      ]),
+      roomsError: signal<string | null>(null),
+      roomsLoading: signal(false),
       loadRooms: vi.fn().mockResolvedValue(undefined),
-      meetings: vi.fn().mockReturnValue(mockMeetings) as any,
-      loading: vi.fn().mockReturnValue(false) as any,
-      error: vi.fn().mockReturnValue(null) as any,
+      meetings: signal<Meeting[]>(mockMeetings),
+      loading: signal(false),
+      error: signal<string | null>(null),
       getMeetings: vi.fn().mockReturnValue(of(mockMeetings)),
       cancelMeeting: vi.fn().mockReturnValue(of({ ...mockMeetings[0], status: 'CANCELLED' })),
       deleteMeeting: vi.fn().mockReturnValue(of(undefined)),
@@ -121,10 +137,14 @@ describe('MeetingListComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create and load meetings on init', () => {
+  it('should create and load meetings on init in latest-first order', () => {
     expect(component).toBeTruthy();
     expect(meetingServiceMock.getMeetings).toHaveBeenCalled();
-    expect(component.filteredMeetings().length).toBe(3);
+    expect(component.filteredMeetings().map((m) => m.id)).toEqual([
+      'm-3',
+      'm-2',
+      'm-1',
+    ]);
   });
 
   it('should filter meetings by room', () => {
@@ -174,11 +194,11 @@ describe('MeetingListComponent', () => {
     expect(component.feedbackMessage()?.text).toContain('was cancelled');
   });
 
-  it('should trigger deleteMeeting for CANCELLED or PENDING own booking', async () => {
+  it('should trigger soft-delete meeting for CANCELLED or PENDING own booking', async () => {
     await component.onDeleteMeeting(mockMeetings[1]);
 
     expect(meetingServiceMock.deleteMeeting).toHaveBeenCalledWith('m-2');
-    expect(component.feedbackMessage()?.text).toContain('permanently deleted');
+    expect(component.feedbackMessage()?.text).toContain('was deleted');
   });
 
   it('should visually apply row-cancelled class to cancelled meetings in the DOM', () => {
@@ -264,7 +284,7 @@ describe('MeetingListComponent', () => {
       fromTime: '2020-01-10T10:00:00+05:30',
       toTime: '2020-01-10T11:00:00+05:30',
     };
-    (meetingServiceMock.meetings as any).mockReturnValue([pastConfirmed]);
+    meetingServiceMock.meetings.set([pastConfirmed]);
     component.statusFilter.set('CONFIRMED');
     fixture.detectChanges();
 
@@ -299,5 +319,8 @@ describe('MeetingListComponent', () => {
     expect(component.currentPage()).toBe(1);
     expect(component.totalPages()).toBe(1);
     expect(component.paginatedMeetings().length).toBe(1);
+
+    component.onRefresh();
+    expect(meetingServiceMock.getMeetings).toHaveBeenCalledWith({ force: true });
   });
 });

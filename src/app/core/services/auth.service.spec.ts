@@ -1,10 +1,34 @@
 import { TestBed } from '@angular/core/testing';
-import { AuthService, computeUserInitials } from './auth.service';
+import type { User } from '@supabase/supabase-js';
+import {
+  AuthService,
+  computeUserInitials,
+  extractOwnProfilePhotoPath,
+  validateProfilePhotoFile,
+} from './auth.service';
 import { SupabaseService } from './supabase.service';
+
+function mockAuthUser(overrides: Partial<User> = {}): User {
+  return {
+    id: 'u-1',
+    email: 'admin@techvgi.com',
+    app_metadata: {},
+    user_metadata: {},
+    aud: 'authenticated',
+    created_at: '2026-12-05T00:00:00Z',
+    ...overrides,
+  };
+}
 
 describe('AuthService', () => {
   let service: AuthService;
   let maybeSingleMock: ReturnType<typeof vi.fn>;
+  let singleMock: ReturnType<typeof vi.fn>;
+  let updateMock: ReturnType<typeof vi.fn>;
+  let selectEqMock: ReturnType<typeof vi.fn>;
+  let storageUploadMock: ReturnType<typeof vi.fn>;
+  let storageRemoveMock: ReturnType<typeof vi.fn>;
+  let storageGetPublicUrlMock: ReturnType<typeof vi.fn>;
   let rpcMock: ReturnType<typeof vi.fn>;
   let authApiMock: {
     getSession: ReturnType<typeof vi.fn>;
@@ -23,10 +47,39 @@ describe('AuthService', () => {
         full_name: 'Admin User',
         email: 'admin@techvgi.com',
         role: 'SUPER_ADMIN',
+        avatar_url: null,
         created_at: '2026-12-05T00:00:00Z',
       },
       error: null,
     });
+    singleMock = vi.fn().mockResolvedValue({
+      data: {
+        id: 'u-1',
+        full_name: 'Admin User',
+        email: 'admin@techvgi.com',
+        role: 'SUPER_ADMIN',
+        avatar_url: null,
+        created_at: '2026-12-05T00:00:00Z',
+      },
+      error: null,
+    });
+    updateMock = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          single: singleMock,
+        }),
+      }),
+    });
+    selectEqMock = vi.fn().mockReturnValue({
+      maybeSingle: maybeSingleMock,
+    });
+    storageUploadMock = vi.fn().mockResolvedValue({ error: null });
+    storageRemoveMock = vi.fn().mockResolvedValue({ error: null });
+    storageGetPublicUrlMock = vi.fn((path: string) => ({
+      data: {
+        publicUrl: `https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/${path}`,
+      },
+    }));
 
     authApiMock = {
       getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
@@ -50,12 +103,18 @@ describe('AuthService', () => {
             client: {
               auth: authApiMock,
               rpc: rpcMock,
+              storage: {
+                from: vi.fn().mockReturnValue({
+                  upload: storageUploadMock,
+                  remove: storageRemoveMock,
+                  getPublicUrl: storageGetPublicUrlMock,
+                }),
+              },
               from: vi.fn().mockReturnValue({
                 select: vi.fn().mockReturnValue({
-                  eq: vi.fn().mockReturnValue({
-                    maybeSingle: maybeSingleMock,
-                  }),
+                  eq: selectEqMock,
                 }),
+                update: updateMock,
               }),
             },
           },
@@ -67,7 +126,7 @@ describe('AuthService', () => {
   });
 
   it('should deduplicate concurrent loadProfile requests for the same user', async () => {
-    service.currentUser.set({ id: 'u-1', email: 'admin@techvgi.com' } as any);
+    service.currentUser.set(mockAuthUser());
 
     const [p1, p2] = await Promise.all([
       service.loadProfile('u-1'),
@@ -81,7 +140,7 @@ describe('AuthService', () => {
   });
 
   it('should mark the active user profile loaded only after the profile request settles', async () => {
-    service.currentUser.set({ id: 'u-1', email: 'admin@techvgi.com' } as any);
+    service.currentUser.set(mockAuthUser());
 
     let resolveProfile!: (value: {
       data: {
@@ -134,11 +193,11 @@ describe('AuthService', () => {
     expect(service.isSuperAdmin()).toBe(true);
   });
 
-  it('should clear session signals on signOut', async () => {
-    service.currentUser.set({ id: 'u-1' } as any);
+  it('should clear session signals immediately with tab-local signOut scope', async () => {
+    service.currentUser.set(mockAuthUser());
     await service.signOut();
 
-    expect(authApiMock.signOut).toHaveBeenCalled();
+    expect(authApiMock.signOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(service.currentUser()).toBeNull();
     expect(service.currentProfile()).toBeNull();
     expect(service.isAuthenticated()).toBe(false);
@@ -185,11 +244,168 @@ describe('AuthService', () => {
     expect(computeUserInitials('employee')).toBe('E');
     expect(computeUserInitials('   ')).toBe('U');
 
-    service.currentUser.set({
-      id: 'u-2',
-      email: 'sakshik@techvgi.com',
-      user_metadata: { full_name: 'Sakshi Khankar' },
-    } as any);
+    service.currentUser.set(
+      mockAuthUser({
+        id: 'u-2',
+        email: 'sakshik@techvgi.com',
+        user_metadata: { full_name: 'Sakshi Khankar' },
+      })
+    );
     expect(service.userInitials()).toBe('SK');
+  });
+
+  it('should validate allowed profile photo MIME types and safe storage paths', () => {
+    const svg = new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' });
+    expect(validateProfilePhotoFile(svg).valid).toBe(false);
+
+    const empty = new File([], 'empty.png', { type: 'image/png' });
+    expect(validateProfilePhotoFile(empty).valid).toBe(false);
+
+    const png = new File(['abc'], 'spoofed.html', { type: 'image/png' });
+    expect(validateProfilePhotoFile(png)).toEqual({
+      valid: true,
+      extension: 'png',
+    });
+
+    expect(
+      extractOwnProfilePhotoPath(
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/u-1/old-photo.jpg',
+        'u-1'
+      )
+    ).toBe('u-1/old-photo.jpg');
+    expect(
+      extractOwnProfilePhotoPath(
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/other-user/photo.jpg',
+        'u-1'
+      )
+    ).toBeNull();
+    expect(
+      extractOwnProfilePhotoPath(
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/u-1/../secret.jpg',
+        'u-1'
+      )
+    ).toBeNull();
+  });
+
+  it('should reject disallowed image types before uploading', async () => {
+    service.currentUser.set(mockAuthUser());
+    const svg = new File(['<svg></svg>'], 'avatar.svg', { type: 'image/svg+xml' });
+
+    const res = await service.updateProfile('Admin User', svg);
+
+    expect(res.success).toBe(false);
+    expect(storageUploadMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('should upload MIME-derived photo extension and delete replaced avatar object', async () => {
+    service.currentUser.set(mockAuthUser());
+    service.currentProfile.set({
+      id: 'u-1',
+      fullName: 'Admin User',
+      email: 'admin@techvgi.com',
+      role: 'SUPER_ADMIN',
+      avatarUrl:
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/u-1/old.jpg',
+      createdAt: '2026-12-05T00:00:00Z',
+    });
+    const png = new File(['bytes'], 'avatar.png', { type: 'image/png' });
+    singleMock.mockResolvedValueOnce({
+      data: {
+        id: 'u-1',
+        full_name: 'Admin Updated',
+        email: 'admin@techvgi.com',
+        role: 'SUPER_ADMIN',
+        avatar_url:
+          'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/u-1/new.png',
+        created_at: '2026-12-05T00:00:00Z',
+      },
+      error: null,
+    });
+
+    const res = await service.updateProfile('Admin Updated', png);
+
+    expect(res.success).toBe(true);
+    expect(storageUploadMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^u-1\/.+\.png$/),
+      png,
+      expect.objectContaining({ contentType: 'image/png' })
+    );
+    expect(storageRemoveMock).toHaveBeenCalledWith(['u-1/old.jpg']);
+    expect(service.currentProfile()?.fullName).toBe('Admin Updated');
+  });
+
+  it('should remove existing profile photo and clear avatar_url when removeAvatar is true', async () => {
+    service.currentUser.set(mockAuthUser());
+    service.currentProfile.set({
+      id: 'u-1',
+      fullName: 'Admin User',
+      email: 'admin@techvgi.com',
+      role: 'SUPER_ADMIN',
+      avatarUrl:
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/u-1/old.jpg',
+      createdAt: '2026-12-05T00:00:00Z',
+    });
+
+    const res = await service.updateProfile('Admin User', null, {
+      removeAvatar: true,
+    });
+
+    expect(res.success).toBe(true);
+    expect(storageUploadMock).not.toHaveBeenCalled();
+    expect(updateMock).toHaveBeenCalledWith({
+      full_name: 'Admin User',
+      avatar_url: null,
+    });
+    expect(storageRemoveMock).toHaveBeenCalledWith(['u-1/old.jpg']);
+    expect(service.currentProfile()?.avatarUrl).toBeNull();
+  });
+
+  it('should fall back gracefully in fetchProfile when avatar_url column is missing', async () => {
+    service.currentUser.set(mockAuthUser());
+    maybeSingleMock
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: '42703', message: 'column profiles.avatar_url does not exist' },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: 'u-1',
+          full_name: 'Admin User',
+          email: 'admin@techvgi.com',
+          role: 'SUPER_ADMIN',
+          created_at: '2026-12-05T00:00:00Z',
+        },
+        error: null,
+      });
+
+    const profile = await service.loadProfile('u-1');
+
+    expect(profile?.role).toBe('SUPER_ADMIN');
+    expect(profile?.avatarUrl).toBeNull();
+  });
+
+  it('should skip duplicate loadProfile when INITIAL_SESSION fires after initialize()', async () => {
+    const user = mockAuthUser();
+    authApiMock.getSession.mockResolvedValueOnce({
+      data: { session: { user } },
+      error: null,
+    });
+
+    let authCallback: ((event: string, session: { user: User } | null) => void) | undefined;
+    authApiMock.onAuthStateChange.mockImplementationOnce(
+      (cb: (event: string, session: { user: User } | null) => void) => {
+        authCallback = cb;
+        return { data: { subscription: { unsubscribe: vi.fn() } } };
+      }
+    );
+
+    await service.initialize();
+    expect(maybeSingleMock).toHaveBeenCalledTimes(1);
+
+    authCallback?.('INITIAL_SESSION', { user });
+    await Promise.resolve();
+
+    expect(maybeSingleMock).toHaveBeenCalledTimes(1);
   });
 });

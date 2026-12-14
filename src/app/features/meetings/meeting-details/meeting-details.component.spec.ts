@@ -8,12 +8,25 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { MasterDataService } from '../../../core/services/master-data.service';
 import { MeetingService } from '../../../core/services/meeting.service';
-import { Meeting } from '../../../core/models/meeting.model';
+import { ConferenceRoom, Meeting } from '../../../core/models/meeting.model';
+
+interface DetailsMeetingServiceMock {
+  rooms: ReturnType<typeof signal<ConferenceRoom[]>>;
+  roomsError: ReturnType<typeof signal<string | null>>;
+  roomsLoading: ReturnType<typeof signal<boolean>>;
+  meetings: ReturnType<typeof signal<Meeting[]>>;
+  loadRooms: ReturnType<typeof vi.fn>;
+  loading: ReturnType<typeof signal<boolean>>;
+  error: ReturnType<typeof signal<string | null>>;
+  getMeetingById: ReturnType<typeof vi.fn>;
+  cancelMeeting: ReturnType<typeof vi.fn>;
+  deleteMeeting: ReturnType<typeof vi.fn>;
+}
 
 describe('MeetingDetailsComponent', () => {
   let component: MeetingDetailsComponent;
   let fixture: ComponentFixture<MeetingDetailsComponent>;
-  let meetingServiceMock: Partial<MeetingService>;
+  let meetingServiceMock: DetailsMeetingServiceMock;
   let router: Router;
   let routeParamMap: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
 
@@ -36,13 +49,13 @@ describe('MeetingDetailsComponent', () => {
       rooms: signal([
         { id: 'room-a', name: 'Conference Room' },
         { id: 'room-b', name: 'Board Room' },
-      ]) as any,
-      roomsError: signal(null) as any,
-      roomsLoading: signal(false) as any,
-      meetings: signal<Meeting[]>([]) as any,
+      ]),
+      roomsError: signal<string | null>(null),
+      roomsLoading: signal(false),
+      meetings: signal<Meeting[]>([]),
       loadRooms: vi.fn().mockResolvedValue(undefined),
-      loading: vi.fn().mockReturnValue(false) as any,
-      error: vi.fn().mockReturnValue(null) as any,
+      loading: signal(false),
+      error: signal<string | null>(null),
       getMeetingById: vi.fn().mockReturnValue(of(mockMeeting)),
       cancelMeeting: vi
         .fn()
@@ -182,7 +195,7 @@ describe('MeetingDetailsComponent', () => {
   });
 
   it('should handle error when meeting is not found', () => {
-    (meetingServiceMock.getMeetingById as any).mockReturnValue(
+    meetingServiceMock.getMeetingById.mockReturnValue(
       throwError(() => new Error('404 Not Found'))
     );
 

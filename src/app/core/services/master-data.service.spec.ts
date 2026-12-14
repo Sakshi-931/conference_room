@@ -203,5 +203,14 @@ describe('MasterDataService', () => {
     const saved = await service.updateAppSetting('app_title', 'New Title');
     expect(saved).toBe(true);
     expect(service.appTitle()).toBe('New Title');
+
+    service.settingsList.set([
+      { key: 'page_size_options', value: '15, 5, 30, 15', description: 'Page sizes' },
+      { key: 'max_profile_photo_mb', value: '8', description: 'Photo limit' },
+    ]);
+    expect(service.pageSizeOptions()).toEqual([5, 15, 30]);
+    expect(service.maxProfilePhotoMb()).toBe(8);
+    expect(await service.updateAppSetting('page_size_options', 'abc, 10')).toBe(false);
+    expect(await service.updateAppSetting('max_profile_photo_mb', '100')).toBe(false);
   });
 });

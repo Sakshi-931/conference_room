@@ -7,12 +7,30 @@ import { ConfirmDialogService } from '../../../core/services/confirm-dialog.serv
 import { MasterDataService } from '../../../core/services/master-data.service';
 import { MeetingService } from '../../../core/services/meeting.service';
 import { ProjectService } from '../../../core/services/project.service';
-import { Meeting, RunningProject } from '../../../core/models/meeting.model';
+import {
+  ConferenceRoom,
+  Meeting,
+  RunningProject,
+} from '../../../core/models/meeting.model';
+
+interface AdminMeetingServiceMock {
+  rooms: ReturnType<typeof signal<ConferenceRoom[]>>;
+  roomsError: ReturnType<typeof signal<string | null>>;
+  roomsLoading: ReturnType<typeof signal<boolean>>;
+  loadRooms: ReturnType<typeof vi.fn>;
+  meetings: ReturnType<typeof signal<Meeting[]>>;
+  loading: ReturnType<typeof signal<boolean>>;
+  error: ReturnType<typeof signal<string | null>>;
+  getMeetings: ReturnType<typeof vi.fn>;
+  checkAvailability: ReturnType<typeof vi.fn>;
+  approveMeeting: ReturnType<typeof vi.fn>;
+  rejectMeeting: ReturnType<typeof vi.fn>;
+}
 
 describe('AdminApprovalsComponent', () => {
   let component: AdminApprovalsComponent;
   let fixture: ComponentFixture<AdminApprovalsComponent>;
-  let meetingServiceMock: Partial<MeetingService>;
+  let meetingServiceMock: AdminMeetingServiceMock;
   let meetingsError: ReturnType<typeof signal<string | null>>;
   let projectServiceMock: {
     projects: ReturnType<typeof signal<RunningProject[]>>;
@@ -46,19 +64,12 @@ describe('AdminApprovalsComponent', () => {
       rooms: signal([
         { id: 'room-a', name: 'Conference Room', isActive: true, capacity: 12 },
         { id: 'room-b', name: 'Board Room', isActive: true, capacity: 8 },
-      ]) as any,
-      roomsError: signal(null) as any,
-      roomsLoading: signal(false) as any,
+      ]),
+      roomsError: signal<string | null>(null),
+      roomsLoading: signal(false),
       loadRooms: vi.fn().mockResolvedValue([]),
-      addRoom: vi.fn().mockResolvedValue({
-        id: 'room-c',
-        name: 'Boardroom C',
-        isActive: true,
-        capacity: 14,
-      }),
-      toggleRoomActive: vi.fn().mockResolvedValue(true),
-      meetings: signal<Meeting[]>([pendingMeeting]) as any,
-      loading: vi.fn().mockReturnValue(false) as any,
+      meetings: signal<Meeting[]>([pendingMeeting]),
+      loading: signal(false),
       error: meetingsError,
       getMeetings: vi.fn().mockReturnValue(of([pendingMeeting])),
       checkAvailability: vi.fn().mockReturnValue({ status: 'AVAILABLE' }),
@@ -159,9 +170,33 @@ describe('AdminApprovalsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should list pending requests in queue', () => {
-    expect(component.pendingRequests().length).toBe(1);
-    expect(component.pendingRequests()[0].projectName).toBe('Sprint Demo');
+  it('should list pending requests in queue including items older than 90 days and pass includeAllPending', () => {
+    const ancientPending: Meeting = {
+      ...pendingMeeting,
+      id: 'm-pend-ancient',
+      projectName: 'Legacy Pending Audit',
+      fromTime: '2025-01-15T10:00:00+05:30',
+      toTime: '2025-01-15T11:00:00+05:30',
+      createdAt: '2025-01-14T09:00:00Z',
+      updatedAt: '2025-01-14T09:00:00Z',
+    };
+
+    expect(meetingServiceMock.getMeetings).toHaveBeenCalledWith({
+      force: false,
+      includeAllPending: true,
+    });
+
+    (meetingServiceMock.meetings as ReturnType<typeof signal<Meeting[]>>).set([
+      pendingMeeting,
+      ancientPending,
+    ]);
+    fixture.detectChanges();
+
+    expect(component.pendingRequests().length).toBe(2);
+    expect(component.pendingRequests()[0].projectName).toBe('Legacy Pending Audit');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+      'Legacy Pending Audit'
+    );
   });
 
   it('should show only the running projects master-data tab', () => {
@@ -189,18 +224,6 @@ describe('AdminApprovalsComponent', () => {
     expect(meetingServiceMock.getMeetings).toHaveBeenCalledTimes(2);
   });
 
-  it('should show a room-save error and clear the saving state when the request throws', async () => {
-    component.newRoomName.set('Boardroom C');
-    (meetingServiceMock.addRoom as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error('Network unavailable')
-    );
-
-    await component.onAddRoom();
-
-    expect(component.feedbackMessage()?.text).toBe('Network unavailable');
-    expect(component.roomSaving()).toBe(false);
-  });
-
   it('should approve request when slot has no confirmed conflict', () => {
     component.onApprove(pendingMeeting);
     expect(meetingServiceMock.approveMeeting).toHaveBeenCalledWith('m-pend-1');
@@ -208,7 +231,7 @@ describe('AdminApprovalsComponent', () => {
   });
 
   it('should block approval if slot overlaps a confirmed booking', () => {
-    (meetingServiceMock.checkAvailability as any).mockReturnValue({
+    meetingServiceMock.checkAvailability.mockReturnValue({
       status: 'UNAVAILABLE',
     });
 
@@ -218,8 +241,13 @@ describe('AdminApprovalsComponent', () => {
     expect(component.feedbackMessage()?.type).toBe('error');
   });
 
-  it('should reject request with reason', () => {
+  it('should reject request with reason and enforce 500-character limit', () => {
     component.openRejectForm('m-pend-1');
+    component.rejectionReason.set('a'.repeat(501));
+    component.confirmReject(pendingMeeting);
+    expect(meetingServiceMock.rejectMeeting).not.toHaveBeenCalled();
+    expect(component.feedbackMessage()?.type).toBe('error');
+
     component.rejectionReason.set('Executive meeting priority');
     component.confirmReject(pendingMeeting);
 
@@ -229,7 +257,7 @@ describe('AdminApprovalsComponent', () => {
     );
   });
 
-  it('should allow Super Admin to add and remove running projects', async () => {
+  it('should allow Super Admin to add and archive running projects', async () => {
     component.newProjectName.set('VG Cloud Core');
     await component.onAddProject();
 
@@ -237,38 +265,12 @@ describe('AdminApprovalsComponent', () => {
     expect(component.newProjectName()).toBe('');
     expect(component.feedbackMessage()?.type).toBe('success');
 
-    await component.onRemoveProject(projectServiceMock.projects()[0]);
-    expect(projectServiceMock.removeProject).toHaveBeenCalledWith('p-1');
-    expect(component.feedbackMessage()?.text).toContain('Removed');
-  });
-
-  it('should allow Super Admin to add and archive conference rooms, meeting types, and settings', async () => {
-    component.newRoomName.set('Boardroom C');
-    component.newRoomCapacity.set('14');
-    await component.onAddRoom();
-    expect(meetingServiceMock.addRoom).toHaveBeenCalledWith('Boardroom C', 14);
-    expect(component.newRoomName()).toBe('');
-
     await component.onToggleProject(projectServiceMock.projects()[0]);
     expect(projectServiceMock.toggleProjectActive).toHaveBeenCalledWith('p-1', false);
 
-    component.newMeetingTypeLabel.set('Workshop');
-    await component.onAddMeetingType();
-    expect(component.feedbackMessage()?.text).toContain('Workshop');
-
-    component.masterTab.set('meetingTypes');
-    fixture.detectChanges();
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain(
-      'Custom reason required'
-    );
-
-    component.setSettingDraft('app_title', 'VGI Scheduler');
-    await component.onSaveSetting({
-      key: 'app_title',
-      value: 'Conference Room Scheduler',
-      description: 'Title',
-    });
-    expect(component.feedbackMessage()?.text).toContain('Saved setting');
+    await component.onRemoveProject(projectServiceMock.projects()[0]);
+    expect(projectServiceMock.removeProject).toHaveBeenCalledWith('p-1');
+    expect(component.feedbackMessage()?.text).toContain('Removed');
   });
 
   it('should paginate recent decisions by 5 per page and support page navigation', () => {

@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { signal } from '@angular/core';
+import { of } from 'rxjs';
 import { AppComponent } from './app.component';
 import { routes } from './app.routes';
 import { AuthService } from './core/services/auth.service';
@@ -16,9 +17,12 @@ describe('AppComponent', () => {
     isSuperAdmin: ReturnType<typeof signal<boolean>>;
     displayName: ReturnType<typeof signal<string>>;
     userInitials: ReturnType<typeof signal<string>>;
-    currentProfile: ReturnType<typeof signal<{ email: string } | null>>;
+    currentProfile: ReturnType<
+      typeof signal<{ email: string; avatarUrl?: string | null } | null>
+    >;
     currentUser: ReturnType<typeof signal<{ id: string; email: string } | null>>;
     initialize: ReturnType<typeof vi.fn>;
+    updateProfile: ReturnType<typeof vi.fn>;
     signOut: ReturnType<typeof vi.fn>;
   };
 
@@ -33,6 +37,13 @@ describe('AppComponent', () => {
   };
 
   let meetingMock: {
+    rooms: ReturnType<typeof signal<[]>>;
+    roomsLoading: ReturnType<typeof signal<boolean>>;
+    roomsError: ReturnType<typeof signal<string | null>>;
+    meetings: ReturnType<typeof signal<[]>>;
+    loading: ReturnType<typeof signal<boolean>>;
+    error: ReturnType<typeof signal<string | null>>;
+    getMeetings: ReturnType<typeof vi.fn>;
     loadRooms: ReturnType<typeof vi.fn>;
     subscribeToRealtime: ReturnType<typeof vi.fn>;
     unsubscribeFromRealtime: ReturnType<typeof vi.fn>;
@@ -42,6 +53,12 @@ describe('AppComponent', () => {
   let masterDataMock: {
     appTitle: ReturnType<typeof signal<string>>;
     footerText: ReturnType<typeof signal<string>>;
+    timezone: ReturnType<typeof signal<string>>;
+    timezoneLabel: ReturnType<typeof signal<string>>;
+    datePipeTimezone: ReturnType<typeof signal<string>>;
+    allowedEmailDomain: ReturnType<typeof signal<string>>;
+    liveClockRefreshMs: ReturnType<typeof signal<number>>;
+    maxProfilePhotoMb: ReturnType<typeof signal<number>>;
     loaded: ReturnType<typeof signal<boolean>>;
     load: ReturnType<typeof vi.fn>;
     clearLookups: ReturnType<typeof vi.fn>;
@@ -63,9 +80,10 @@ describe('AppComponent', () => {
       isSuperAdmin: signal(false),
       displayName: signal('Sakshi Khankar'),
       userInitials: signal('SK'),
-      currentProfile: signal({ email: 'sakshik@techvgi.com' }),
+      currentProfile: signal({ email: 'sakshik@techvgi.com', avatarUrl: null }),
       currentUser: signal({ id: 'user-1', email: 'sakshik@techvgi.com' }),
       initialize: vi.fn().mockResolvedValue(undefined),
+      updateProfile: vi.fn().mockResolvedValue({ success: true }),
       signOut: vi.fn().mockImplementation(async () => {
         authMock.isAuthenticated.set(false);
       }),
@@ -82,6 +100,13 @@ describe('AppComponent', () => {
     };
 
     meetingMock = {
+      rooms: signal([]),
+      roomsLoading: signal(false),
+      roomsError: signal(null),
+      meetings: signal([]),
+      loading: signal(false),
+      error: signal(null),
+      getMeetings: vi.fn().mockReturnValue(of([])),
       loadRooms: vi.fn().mockResolvedValue([]),
       subscribeToRealtime: vi.fn(),
       unsubscribeFromRealtime: vi.fn(),
@@ -91,6 +116,12 @@ describe('AppComponent', () => {
     masterDataMock = {
       appTitle: signal('Conference Room Scheduler'),
       footerText: signal('@ 2026 All Rights are reserved'),
+      timezone: signal('Asia/Kolkata'),
+      timezoneLabel: signal('IST'),
+      datePipeTimezone: signal('+0530'),
+      allowedEmailDomain: signal('techvgi.com'),
+      liveClockRefreshMs: signal(30000),
+      maxProfilePhotoMb: signal(5),
       loaded: signal(false),
       load: vi.fn().mockResolvedValue(undefined),
       clearLookups: vi.fn(),
@@ -134,6 +165,12 @@ describe('AppComponent', () => {
     );
     expect(compiled.querySelector('#sidebar-toggle-btn')).toBeTruthy();
     expect(compiled.querySelector('.avatar-circle')?.textContent?.trim()).toBe('SK');
+    expect(compiled.querySelector('.profile-trigger-name')?.textContent?.trim()).toBe(
+      'Sakshi Khankar'
+    );
+    expect(compiled.querySelector('.profile-trigger-role')?.textContent?.trim()).toBe(
+      'Employee'
+    );
 
     const navLinks = Array.from(
       compiled.querySelectorAll('#app-sidebar .nav-list a')
@@ -248,5 +285,103 @@ describe('AppComponent', () => {
       .querySelector('footer.app-footer')
       ?.textContent?.trim();
     expect(footerText).toContain('@ 2026 All Rights are reserved');
+  });
+
+  it('should show Super Admin role under the top-right user name when signed in as SUPER_ADMIN', () => {
+    authMock.isSuperAdmin.set(true);
+
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    expect(compiled.querySelector('.profile-trigger-name')?.textContent?.trim()).toBe(
+      'Sakshi Khankar'
+    );
+    expect(compiled.querySelector('.profile-trigger-role')?.textContent?.trim()).toBe(
+      'Super Admin'
+    );
+  });
+
+  it('should allow removing the current profile photo from the edit profile modal and closing with Escape', async () => {
+    authMock.currentProfile.set({
+      email: 'sakshik@techvgi.com',
+      avatarUrl:
+        'https://avokbljpldcvsxjelqmn.supabase.co/storage/v1/object/public/profile-photos/user-1/photo.png',
+    });
+
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const app = fixture.componentInstance;
+
+    app.openProfileEditor();
+    fixture.detectChanges();
+    expect(compiled.querySelector('.app-header')?.hasAttribute('inert')).toBe(true);
+    expect(compiled.querySelector('.app-workspace')?.hasAttribute('inert')).toBe(true);
+
+    const removeBtn = compiled.querySelector(
+      '.profile-photo-remove'
+    ) as HTMLButtonElement;
+    expect(removeBtn).toBeTruthy();
+    expect(compiled.querySelector('.profile-photo-preview')).toBeTruthy();
+
+    removeBtn.click();
+    fixture.detectChanges();
+
+    expect(compiled.querySelector('.profile-photo-preview')).toBeNull();
+    expect(compiled.querySelector('.profile-photo-placeholder')?.textContent?.trim()).toBe('SK');
+    // Saved header avatar should remain untouched until Save Changes is submitted
+    expect(compiled.querySelector('#profile-menu-trigger .avatar-image')).toBeTruthy();
+
+    (compiled.querySelector('.profile-modal-actions .btn-primary') as HTMLButtonElement).click();
+    await fixture.whenStable();
+
+    expect(authMock.updateProfile).toHaveBeenCalledWith('Sakshi Khankar', null, {
+      removeAvatar: true,
+      maxPhotoSizeMb: 5,
+    });
+    expect(app.profileEditOpen()).toBe(false);
+
+    app.openProfileEditor();
+    fixture.detectChanges();
+    expect(app.profileEditOpen()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(app.profileEditOpen()).toBe(false);
+    expect(compiled.querySelector('.app-header')?.hasAttribute('inert')).toBe(false);
+  });
+
+  it('should apply is-login-layout host class only on /login route', async () => {
+    authMock.isAuthenticated.set(false);
+    authMock.userProfileLoaded.set(false);
+
+    const fixture = TestBed.createComponent(AppComponent);
+    const router = TestBed.inject(Router);
+
+    await router.navigateByUrl('/login');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.classList.contains('is-login-layout')).toBe(true);
+
+    authMock.isAuthenticated.set(true);
+    authMock.userProfileLoaded.set(true);
+    await router.navigateByUrl('/dashboard');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.classList.contains('is-login-layout')).toBe(false);
+  });
+
+  it('should skip redundant masterData reload when lookups are already hydrated and use cached meetings on tab visibility return', () => {
+    masterDataMock.loaded.set(true);
+    (masterDataMock as unknown as { lookups: ReturnType<typeof signal<unknown[]>> }).lookups = signal([
+      { id: '1', category: 'MEETING_STATUS', code: 'PENDING', label: 'Pending', sortOrder: 1, isActive: true, metadata: {} },
+    ]);
+
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+
+    expect(masterDataMock.load).not.toHaveBeenCalled();
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(meetingMock.getMeetings).toHaveBeenCalledWith({ silent: true });
+    fixture.destroy();
   });
 });

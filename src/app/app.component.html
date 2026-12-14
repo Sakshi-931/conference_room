@@ -1,7 +1,7 @@
 <a href="#main-content" class="skip-link">Skip to main content</a>
 
 @if (!authService.isAuthenticated() || authService.userProfileLoaded()) {
-<header class="app-header" role="banner">
+<header class="app-header" role="banner" [attr.inert]="profileEditOpen() ? '' : null">
   <div class="header-container">
     <div class="header-left">
       @if (authService.isAuthenticated()) {
@@ -30,13 +30,19 @@
       <div #profileMenuWrapper class="profile-menu-wrapper">
         <button #profileTriggerBtn id="profile-menu-trigger" type="button" class="profile-avatar-btn"
           aria-haspopup="menu" aria-controls="profile-menu-popover" [attr.aria-expanded]="profileMenuOpen()"
-          [attr.aria-label]="'Account menu for ' + authService.displayName()" (click)="toggleProfileMenu()"
-          (keydown)="onProfileTriggerKeydown($event)">
+          [attr.aria-label]="'Account menu for ' + authService.displayName() + ', ' + getUserRoleLabel()"
+          (click)="toggleProfileMenu()" (keydown)="onProfileTriggerKeydown($event)">
           @if (getProfilePhotoUrl(); as photoUrl) {
           <img class="avatar-circle avatar-image" [src]="photoUrl" alt="" />
           } @else {
           <span class="avatar-circle" aria-hidden="true">{{ getUserInitials() }}</span>
           }
+          <span class="profile-trigger-meta">
+            <span class="profile-trigger-name">{{ authService.displayName() }}</span>
+            <span class="profile-trigger-role" [class.role-admin]="authService.isSuperAdmin()">
+              {{ getUserRoleLabel() }}
+            </span>
+          </span>
         </button>
 
         @if (profileMenuOpen()) {
@@ -45,7 +51,7 @@
             <div class="profile-summary-head">
               <span class="user-name">{{ authService.displayName() }}</span>
               <span class="role-badge" [class.role-admin]="authService.isSuperAdmin()">
-                {{ authService.isSuperAdmin() ? 'SUPER ADMIN' : 'EMPLOYEE' }}
+                {{ getUserRoleLabel() }}
               </span>
             </div>
             @if (getUserEmail(); as email) {
@@ -83,8 +89,8 @@
 </header>
 }
 
-<div class="app-workspace"
-  [class.has-sidebar]="authService.isAuthenticated() && authService.userProfileLoaded()">
+<div class="app-workspace" [class.has-sidebar]="authService.isAuthenticated() && authService.userProfileLoaded()"
+  [attr.inert]="profileEditOpen() ? '' : null">
   @if (authService.isAuthenticated() && authService.userProfileLoaded()) {
   @if (isMobileViewport() && sidebarOpen()) {
   <div class="sidebar-backdrop" aria-hidden="true" (click)="toggleSidebar()"></div>
@@ -175,33 +181,42 @@
 
 @if (profileEditOpen()) {
 <div class="profile-modal-backdrop" role="presentation" (click)="closeProfileEditor()">
-  <section class="profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title"
-    (click)="$event.stopPropagation()">
+  <section #profileModal class="profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title"
+    (click)="$event.stopPropagation()" (keydown)="onProfileModalKeydown($event)">
     <div class="profile-modal-header">
       <div>
         <p class="profile-modal-kicker">Account settings</p>
         <h2 id="profile-edit-title">Edit Profile</h2>
       </div>
-      <button type="button" class="profile-modal-close" aria-label="Close edit profile"
-        [disabled]="profileSaving()" (click)="closeProfileEditor()">×</button>
+      <button type="button" class="profile-modal-close" aria-label="Close edit profile" [disabled]="profileSaving()"
+        (click)="closeProfileEditor()">×</button>
     </div>
 
     <div class="profile-photo-editor">
-      @if (getProfilePhotoUrl(); as photoUrl) {
+      @if (getModalProfilePhotoUrl(); as photoUrl) {
       <img class="profile-photo-preview" [src]="photoUrl" alt="Profile photo preview" />
       } @else {
       <span class="profile-photo-placeholder" aria-hidden="true">{{ getUserInitials() }}</span>
       }
-      <label class="profile-photo-upload">
-        <input type="file" accept="image/png,image/jpeg,image/webp" (change)="onProfilePhotoSelected($event)" />
-        <span>{{ profilePhotoDraft() ? 'Change Photo' : 'Add / Change Photo' }}</span>
-      </label>
-      <small>PNG, JPG, or WebP. Maximum 5 MB.</small>
+      <div class="profile-photo-actions">
+        <label class="profile-photo-upload">
+          <input #profilePhotoInput type="file" accept="image/png,image/jpeg,image/webp"
+            (change)="onProfilePhotoSelected($event)" />
+          <span>{{ getModalProfilePhotoUrl() ? 'Change Photo' : 'Add Photo' }}</span>
+        </label>
+        @if (hasModalProfilePhoto()) {
+        <button type="button" class="profile-photo-remove" [disabled]="profileSaving()"
+          (click)="removeSelectedProfilePhoto(profilePhotoInput)">
+          Remove Photo
+        </button>
+        }
+      </div>
+      <small>PNG, JPG, or WebP. Maximum {{ masterData.maxProfilePhotoMb() }} MB.</small>
     </div>
 
     <div class="profile-field">
       <label for="profile-full-name">Full name</label>
-      <input id="profile-full-name" type="text" maxlength="100" autocomplete="name"
+      <input #profileFullNameInput id="profile-full-name" type="text" maxlength="100" autocomplete="name"
         [ngModel]="profileNameDraft()" (ngModelChange)="profileNameDraft.set($event)" />
     </div>
 
@@ -210,9 +225,9 @@
     }
 
     <div class="profile-modal-actions">
-      <button type="button" class="btn btn-secondary" [disabled]="profileSaving()" (click)="closeProfileEditor()">Cancel</button>
-      <button type="button" class="btn btn-primary"
-        [disabled]="profileSaving() || profileNameDraft().trim().length < 2"
+      <button type="button" class="btn btn-secondary" [disabled]="profileSaving()"
+        (click)="closeProfileEditor()">Cancel</button>
+      <button type="button" class="btn btn-primary" [disabled]="profileSaving() || profileNameDraft().trim().length < 2"
         (click)="saveProfile()">
         {{ profileSaving() ? 'Saving...' : 'Save Changes' }}
       </button>

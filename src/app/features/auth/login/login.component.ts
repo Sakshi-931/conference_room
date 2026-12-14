@@ -140,6 +140,23 @@ export class LoginComponent implements OnInit {
     this.showPassword.update((v) => !v);
   }
 
+  onTabKeydown(event: KeyboardEvent, currentTab: 'signin' | 'signup'): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+
+    event.preventDefault();
+    const nextTab = currentTab === 'signin' ? 'signup' : 'signin';
+    this.switchMode(nextTab);
+
+    const target = event.currentTarget as HTMLElement | null;
+    const sibling =
+      nextTab === 'signup'
+        ? (target?.nextElementSibling as HTMLElement | null)
+        : (target?.previousElementSibling as HTMLElement | null);
+    sibling?.focus();
+  }
+
   async onSubmit(): Promise<void> {
     if (this.isSubmitting()) {
       return;

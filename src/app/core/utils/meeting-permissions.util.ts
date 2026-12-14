@@ -57,7 +57,7 @@ export function canCancelMeeting(
 }
 
 /**
- * Determines whether the signed-in user can permanently delete the given meeting.
+ * Determines whether the signed-in user can delete the given meeting.
  */
 export function canDeleteMeeting(
   meeting: Meeting | null | undefined,

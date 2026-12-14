@@ -1,6 +1,14 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { RealtimeChannel } from '@supabase/supabase-js';
-import { Observable, catchError, defer, finalize, throwError } from 'rxjs';
+import {
+  Observable,
+  catchError,
+  defer,
+  finalize,
+  of,
+  shareReplay,
+  throwError,
+} from 'rxjs';
 import {
   AvailabilityResult,
   ConferenceRoom,
@@ -11,6 +19,7 @@ import {
   UpdateMeetingRequest,
 } from '../models/meeting.model';
 import { checkMeetingAvailability } from '../utils/availability.util';
+import { createDebouncedTask } from '../utils/async.util';
 import { AuthService } from './auth.service';
 import { MasterDataService } from './master-data.service';
 import { SupabaseService } from './supabase.service';
@@ -19,6 +28,7 @@ interface MeetingRow {
   id: string;
   room_id: string;
   user_id: string;
+  requester_name?: string | null;
   project_name: string;
   lead_name: string;
   description: string;
@@ -42,15 +52,20 @@ interface RoomRow {
 
 export interface GetMeetingsOptions {
   silent?: boolean;
+  force?: boolean;
   lookbackDays?: number;
+  includeAllPending?: boolean;
 }
 
 export interface ServerAvailabilityResult extends AvailabilityResult {
   pendingOverlapCount: number;
 }
 
-const MEETING_SELECT =
+const LEGACY_MEETING_SELECT =
   'id, room_id, user_id, project_name, lead_name, description, from_time, to_time, status, rejection_reason, reviewed_by, reviewed_at, created_at, updated_at, profiles:user_id(full_name)';
+const MEETING_SELECT =
+  'id, room_id, user_id, requester_name, project_name, lead_name, description, from_time, to_time, status, rejection_reason, reviewed_by, reviewed_at, created_at, updated_at, profiles:user_id(full_name)';
+const MEETINGS_CACHE_TTL_MS = 15_000;
 
 @Injectable({
   providedIn: 'root',
@@ -73,6 +88,25 @@ export class MeetingService {
 
   private realtimeChannel: RealtimeChannel | null = null;
   private roomsLoaded = false;
+  private inFlightRooms: Promise<ConferenceRoom[]> | null = null;
+  private inFlightSummary: Promise<DashboardSummary | null> | null = null;
+  private inFlightMeetings$: Observable<Meeting[]> | null = null;
+  private inFlightMeetingsLookback: number | null = null;
+  private inFlightIncludeAllPending = false;
+  private meetingsLoadedAt = 0;
+  private loadedLookbackDays: number | null = null;
+  private loadedIncludeAllPending = false;
+  private meetingsLoadGeneration = 0;
+  private selectRequesterNameColumn = true;
+  private readonly realtimeMeetingRefresh = createDebouncedTask(() => {
+    void this.loadDashboardSummary();
+    this.getMeetings({ silent: true, force: true }).subscribe({
+      error: () => undefined,
+    });
+  }, 250);
+  private readonly realtimeRoomRefresh = createDebouncedTask(() => {
+    void this.loadRooms(true);
+  }, 250);
 
   checkAvailability(
     roomId: string,
@@ -153,7 +187,18 @@ export class MeetingService {
     if (this.roomsLoaded && !force) {
       return this.rooms();
     }
+    if (this.inFlightRooms && !force) {
+      return this.inFlightRooms;
+    }
 
+    const request = this.fetchRooms().finally(() => {
+      this.inFlightRooms = null;
+    });
+    this.inFlightRooms = request;
+    return request;
+  }
+
+  private async fetchRooms(): Promise<ConferenceRoom[]> {
     this.roomsError.set(null);
     this.roomsLoading.set(true);
     try {
@@ -256,6 +301,17 @@ export class MeetingService {
   }
 
   async loadDashboardSummary(): Promise<DashboardSummary | null> {
+    if (this.inFlightSummary) {
+      return this.inFlightSummary;
+    }
+
+    this.inFlightSummary = this.fetchDashboardSummary().finally(() => {
+      this.inFlightSummary = null;
+    });
+    return this.inFlightSummary;
+  }
+
+  private async fetchDashboardSummary(): Promise<DashboardSummary | null> {
     try {
       const { data, error } = await this.supabase.client.rpc(
         'get_dashboard_summary'
@@ -282,32 +338,42 @@ export class MeetingService {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'meetings' },
         (payload) => {
-          void this.loadDashboardSummary();
           if (payload.eventType === 'DELETE') {
             const deletedId = (payload.old as { id?: string } | null)?.id;
             if (deletedId) {
               this.meetings.update((current) =>
                 current.filter((m) => m.id !== deletedId)
               );
+              void this.loadDashboardSummary();
               return;
             }
           }
-          this.getMeetings({ silent: true }).subscribe({
-            error: () => undefined,
-          });
+          if (payload.eventType === 'UPDATE') {
+            const updatedRow = payload.new as { id?: string; deleted_at?: string | null } | null;
+            if (updatedRow?.id && updatedRow.deleted_at) {
+              this.meetings.update((current) =>
+                current.filter((m) => m.id !== updatedRow.id)
+              );
+              void this.loadDashboardSummary();
+              return;
+            }
+          }
+          this.realtimeMeetingRefresh.trigger();
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'rooms' },
         () => {
-          void this.loadRooms(true);
+          this.realtimeRoomRefresh.trigger();
         }
       )
       .subscribe();
   }
 
   unsubscribeFromRealtime(): void {
+    this.realtimeMeetingRefresh.cancel();
+    this.realtimeRoomRefresh.cancel();
     if (this.realtimeChannel) {
       void this.supabase.client.removeChannel(this.realtimeChannel);
       this.realtimeChannel = null;
@@ -316,16 +382,44 @@ export class MeetingService {
 
   getMeetings(options: GetMeetingsOptions = {}): Observable<Meeting[]> {
     const silent = options.silent ?? false;
+    const force = options.force ?? false;
     const lookbackDays =
       options.lookbackDays ?? this.masterData.meetingsLookbackDays();
+    const includeAllPending =
+      options.includeAllPending ?? this.loadedIncludeAllPending;
     const fetchLimit = this.masterData.meetingsFetchLimit();
+    const cacheCoversPending =
+      !includeAllPending || this.loadedIncludeAllPending;
+
+    if (
+      !silent &&
+      !force &&
+      this.meetingsLoadedAt > 0 &&
+      this.loadedLookbackDays === lookbackDays &&
+      cacheCoversPending &&
+      Date.now() - this.meetingsLoadedAt < MEETINGS_CACHE_TTL_MS
+    ) {
+      void this.loadRooms();
+      return of(this.meetings());
+    }
+
+    if (
+      !force &&
+      this.inFlightMeetings$ &&
+      this.inFlightMeetingsLookback === lookbackDays &&
+      (!includeAllPending || this.inFlightIncludeAllPending)
+    ) {
+      return this.inFlightMeetings$;
+    }
+
+    const generation = ++this.meetingsLoadGeneration;
 
     if (!silent) {
       this.loading.set(true);
       this.error.set(null);
     }
 
-    return defer(async () => {
+    const request$ = defer(async () => {
       void this.loadRooms();
 
       const cutoff =
@@ -334,36 +428,21 @@ export class MeetingService {
               Date.now() - lookbackDays * 24 * 60 * 60 * 1000
             ).toISOString()
           : null;
-      const rows: MeetingRow[] = [];
-      let offset = 0;
-
-      while (true) {
-        let query = this.supabase.client
-          .from('meetings')
-          .select(MEETING_SELECT);
-        if (cutoff) {
-          query = query.gte('from_time', cutoff);
-        }
-
-        const { data, error } = await query
-          .order('from_time', { ascending: true })
-          .range(offset, offset + fetchLimit - 1);
-
-        if (error) {
-          throw new Error(error.message);
-        }
-
-        const page = (data ?? []) as MeetingRow[];
-        rows.push(...page);
-        if (page.length < fetchLimit) {
-          break;
-        }
-        offset += fetchLimit;
-      }
+      const rows = await this.fetchMeetingsPages(
+        cutoff,
+        fetchLimit,
+        includeAllPending
+      );
 
       const mapped = rows.map((row) => this.mapRowToMeeting(row));
-      this.meetings.set(mapped);
-      return mapped;
+      if (generation === this.meetingsLoadGeneration) {
+        this.meetings.set(mapped);
+        this.meetingsLoadedAt = Date.now();
+        this.loadedLookbackDays = lookbackDays;
+        this.loadedIncludeAllPending = includeAllPending;
+        return mapped;
+      }
+      return this.meetings().length > 0 ? this.meetings() : mapped;
     }).pipe(
       catchError((err: unknown) => {
         const message =
@@ -379,24 +458,114 @@ export class MeetingService {
         if (!silent) {
           this.loading.set(false);
         }
-      })
+        if (this.inFlightMeetings$ === request$) {
+          this.inFlightMeetings$ = null;
+          this.inFlightMeetingsLookback = null;
+          this.inFlightIncludeAllPending = false;
+        }
+      }),
+      shareReplay(1)
+    );
+
+    if (!force) {
+      this.inFlightMeetings$ = request$;
+      this.inFlightMeetingsLookback = lookbackDays;
+      this.inFlightIncludeAllPending = includeAllPending;
+    }
+
+    return request$;
+  }
+
+  private async fetchMeetingsPages(
+    cutoff: string | null,
+    fetchLimit: number,
+    includeAllPending = false
+  ): Promise<MeetingRow[]> {
+    const rows: MeetingRow[] = [];
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await this.runWithRequesterFallback<MeetingRow[]>(
+        (selectCols) => {
+          let query = this.supabase.client.from('meetings').select(selectCols);
+          if (cutoff) {
+            query = includeAllPending
+              ? query.or(`from_time.gte.${cutoff},status.eq.PENDING`)
+              : query.gte('from_time', cutoff);
+          }
+          return query
+            .order('from_time', { ascending: false })
+            .range(offset, offset + fetchLimit - 1);
+        }
+      );
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const page = data ?? [];
+      rows.push(...page);
+      if (page.length < fetchLimit) {
+        break;
+      }
+      offset += fetchLimit;
+    }
+
+    return rows;
+  }
+
+  private async runWithRequesterFallback<T>(
+    execute: (selectCols: string) => PromiseLike<{
+      data: unknown;
+      error: { code?: string; message?: string } | null;
+    }>
+  ): Promise<{
+    data: T | null;
+    error: { code?: string; message?: string } | null;
+  }> {
+    let { data, error } = await execute(this.activeMeetingSelect());
+    if (error && this.isMissingRequesterNameError(error)) {
+      this.selectRequesterNameColumn = false;
+      const legacy = await execute(LEGACY_MEETING_SELECT);
+      data = legacy.data;
+      error = legacy.error;
+    }
+    return { data: (data ?? null) as T | null, error };
+  }
+
+  private activeMeetingSelect(): string {
+    return this.selectRequesterNameColumn ? MEETING_SELECT : LEGACY_MEETING_SELECT;
+  }
+
+  private isMissingRequesterNameError(
+    error: { code?: string; message?: string } | null
+  ): boolean {
+    if (!error || !this.selectRequesterNameColumn) {
+      return false;
+    }
+    return (
+      error.code === '42703' ||
+      Boolean(error.message?.includes('requester_name'))
     );
   }
 
   getMeetingById(id: string): Observable<Meeting> {
     return this.runLoadingRequest(
       async () => {
-        const { data, error } = await this.supabase.client
-          .from('meetings')
-          .select(MEETING_SELECT)
-          .eq('id', id)
-          .single();
+        const { data, error } = await this.runWithRequesterFallback<MeetingRow>(
+          (selectCols) =>
+            this.supabase.client
+              .from('meetings')
+              .select(selectCols)
+              .eq('id', id)
+              .single()
+        );
 
         if (error || !data) {
           throw new Error(error?.message || 'Unable to load meeting details.');
         }
 
-        return this.mapRowToMeeting(data as MeetingRow);
+        return this.mapRowToMeeting(data);
       },
       'Unable to load meeting details. Please try again.'
     );
@@ -423,11 +592,14 @@ export class MeetingService {
         status: request.status ?? ('PENDING' as MeetingStatus),
       };
 
-      const { data, error } = await this.supabase.client
-        .from('meetings')
-        .insert(payload)
-        .select(MEETING_SELECT)
-        .single();
+      const { data, error } = await this.runWithRequesterFallback<MeetingRow>(
+        (selectCols) =>
+          this.supabase.client
+            .from('meetings')
+            .insert(payload)
+            .select(selectCols)
+            .single()
+      );
 
       if (error || !data) {
         throw new Error(
@@ -438,8 +610,9 @@ export class MeetingService {
         );
       }
 
-      const created = this.mapRowToMeeting(data as MeetingRow);
-      this.meetings.update((current) => [...current, created]);
+      const created = this.mapRowToMeeting(data);
+      this.meetings.update((current) => [created, ...current]);
+      void this.loadDashboardSummary();
       return created;
     }, 'Unable to schedule the meeting. Please try again.');
   }
@@ -459,12 +632,15 @@ export class MeetingService {
         payload['status'] = request.status;
       }
 
-      const { data, error } = await this.supabase.client
-        .from('meetings')
-        .update(payload)
-        .eq('id', id)
-        .select(MEETING_SELECT)
-        .single();
+      const { data, error } = await this.runWithRequesterFallback<MeetingRow>(
+        (selectCols) =>
+          this.supabase.client
+            .from('meetings')
+            .update(payload)
+            .eq('id', id)
+            .select(selectCols)
+            .single()
+      );
 
       if (error || !data) {
         throw new Error(
@@ -475,10 +651,11 @@ export class MeetingService {
         );
       }
 
-      const updated = this.mapRowToMeeting(data as MeetingRow);
+      const updated = this.mapRowToMeeting(data);
       this.meetings.update((current) =>
         current.map((m) => (m.id === id ? updated : m))
       );
+      void this.loadDashboardSummary();
       return updated;
     }, 'Unable to update the meeting. Please try again.');
   }
@@ -510,10 +687,9 @@ export class MeetingService {
 
   deleteMeeting(id: string): Observable<void> {
     return this.runLoadingRequest(async () => {
-      const { error } = await this.supabase.client
-        .from('meetings')
-        .delete()
-        .eq('id', id);
+      const { error } = await this.supabase.client.rpc('soft_delete_meeting', {
+        p_meeting_id: id,
+      });
 
       if (error) {
         throw new Error(
@@ -524,14 +700,25 @@ export class MeetingService {
         );
       }
       this.meetings.update((current) => current.filter((m) => m.id !== id));
+      void this.loadDashboardSummary();
     }, 'Unable to delete the meeting. Please try again.');
   }
 
   clear(): void {
     this.unsubscribeFromRealtime();
     this.meetings.set([]);
+    this.dashboardSummary.set(null);
     this.error.set(null);
     this.roomsLoaded = false;
+    this.inFlightRooms = null;
+    this.inFlightSummary = null;
+    this.inFlightMeetings$ = null;
+    this.inFlightMeetingsLookback = null;
+    this.inFlightIncludeAllPending = false;
+    this.meetingsLoadedAt = 0;
+    this.loadedLookbackDays = null;
+    this.loadedIncludeAllPending = false;
+    this.meetingsLoadGeneration++;
     this.rooms.set([]);
     this.roomsError.set(null);
     this.roomsLoading.set(false);
@@ -543,21 +730,25 @@ export class MeetingService {
     fallbackMessage: string
   ): Observable<Meeting> {
     return this.runLoadingRequest(async () => {
-      const { data, error } = await this.supabase.client
-        .from('meetings')
-        .update(patch)
-        .eq('id', id)
-        .select(MEETING_SELECT)
-        .single();
+      const { data, error } = await this.runWithRequesterFallback<MeetingRow>(
+        (selectCols) =>
+          this.supabase.client
+            .from('meetings')
+            .update(patch)
+            .eq('id', id)
+            .select(selectCols)
+            .single()
+      );
 
       if (error || !data) {
         throw new Error(this.translateDbError(error, fallbackMessage));
       }
 
-      const updated = this.mapRowToMeeting(data as MeetingRow);
+      const updated = this.mapRowToMeeting(data);
       this.meetings.update((current) =>
         current.map((m) => (m.id === id ? updated : m))
       );
+      void this.loadDashboardSummary();
       return updated;
     }, fallbackMessage);
   }
@@ -591,7 +782,8 @@ export class MeetingService {
       id: row.id,
       roomId: row.room_id,
       userId: row.user_id,
-      requesterName: profileObj?.full_name ?? row.lead_name,
+      requesterName:
+        row.requester_name?.trim() || profileObj?.full_name || row.lead_name,
       projectName: row.project_name,
       fromTime: row.from_time,
       toTime: row.to_time,

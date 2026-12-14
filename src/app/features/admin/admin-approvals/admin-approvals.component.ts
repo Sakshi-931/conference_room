@@ -13,15 +13,11 @@ import { RouterLink } from '@angular/router';
 import {
   AvailabilityResult,
   ConferenceRoom,
-  MasterLookupItem,
   Meeting,
   RunningProject,
 } from '../../../core/models/meeting.model';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
-import {
-  AppSettingItem,
-  MasterDataService,
-} from '../../../core/services/master-data.service';
+import { MasterDataService } from '../../../core/services/master-data.service';
 import { MeetingService } from '../../../core/services/meeting.service';
 import { ProjectService } from '../../../core/services/project.service';
 import { formatIstTime12 } from '../../../core/utils/availability.util';
@@ -52,27 +48,9 @@ export class AdminApprovalsComponent implements OnInit {
   readonly processingId = signal<string | null>(null);
   readonly newProjectName = signal<string>('');
   readonly projectSaving = signal<boolean>(false);
-  readonly masterTab = signal<'projects' | 'rooms' | 'meetingTypes' | 'settings'>('projects');
-
-  readonly newRoomName = signal<string>('');
-  readonly newRoomCapacity = signal<string>('');
-  readonly roomSaving = signal<boolean>(false);
-
-  readonly newMeetingTypeLabel = signal<string>('');
-  readonly newMeetingTypeRequiresReason = signal<boolean>(false);
-  readonly meetingTypeSaving = signal<boolean>(false);
-
-  readonly settingDrafts = signal<Record<string, string>>({});
-  readonly savingSettingKey = signal<string | null>(null);
 
   readonly managedProjects = computed<RunningProject[]>(
     () => this.projectService.allProjects?.() ?? this.projectService.projects()
-  );
-  readonly managedMeetingTypes = computed<MasterLookupItem[]>(
-    () => this.masterData.allMeetingTypes?.() ?? this.masterData.meetingTypes()
-  );
-  readonly managedSettings = computed<AppSettingItem[]>(
-    () => this.masterData.settingsList?.() ?? []
   );
 
   private readonly feedback = createAutoClearFeedback(
@@ -105,38 +83,40 @@ export class AdminApprovalsComponent implements OnInit {
     this.reviewedRequests,
     this.masterData.defaultAdminDecisionsPageSize()
   );
-  readonly pageSizeOptions = computed(() => this.reviewedPagination.pageSizeOptions);
+  readonly pageSizeOptions = computed(
+    () =>
+      this.masterData.pageSizeOptions?.() ??
+      this.reviewedPagination.pageSizeOptions
+  );
 
   ngOnInit(): void {
     void this.masterData.load();
-    void this.meetingService.loadRooms?.(true);
+    void this.meetingService.loadRooms?.();
     this.loadMeetings();
     void this.projectService.loadProjects();
   }
 
   retryMeetings(): void {
-    this.loadMeetings();
+    this.loadMeetings(true);
   }
 
   retryProjects(): void {
-    void this.projectService.loadProjects();
+    void this.projectService.loadProjects(true);
   }
 
-  retryMasterData(): void {
-    void this.masterData.load(true);
-  }
-
-  private loadMeetings(): void {
-    this.meetingService.getMeetings().subscribe({
-      error: (error: unknown) => {
-        this.feedback.show(
-          'error',
-          error instanceof Error && error.message
-            ? error.message
-            : 'Unable to load booking requests.'
-        );
-      },
-    });
+  private loadMeetings(force = false): void {
+    this.meetingService
+      .getMeetings({ force, includeAllPending: true })
+      .subscribe({
+        error: (error: unknown) => {
+          this.feedback.show(
+            'error',
+            error instanceof Error && error.message
+              ? error.message
+              : 'Unable to load booking requests.'
+          );
+        },
+      });
   }
 
   async onAddProject(): Promise<void> {
@@ -214,176 +194,6 @@ export class AdminApprovalsComponent implements OnInit {
     );
   }
 
-  async onAddRoom(): Promise<void> {
-    const trimmed = this.newRoomName().trim();
-    if (trimmed.length < 2 || trimmed.length > 80) {
-      this.feedback.show(
-        'error',
-        'Room name must be between 2 and 80 characters.'
-      );
-      return;
-    }
-
-    const capRaw = this.newRoomCapacity().trim();
-    const parsedCap = capRaw ? Number(capRaw) : null;
-    if (capRaw && (!Number.isInteger(parsedCap) || (parsedCap ?? 0) <= 0)) {
-      this.feedback.show('error', 'Room capacity must be a positive whole number.');
-      return;
-    }
-
-    this.roomSaving.set(true);
-    try {
-      const created = await this.meetingService.addRoom(trimmed, parsedCap);
-      if (!created) {
-        this.feedback.show(
-          'error',
-          this.meetingService.error() ||
-            'Unable to add room. It may already exist.'
-        );
-        return;
-      }
-
-      this.newRoomName.set('');
-      this.newRoomCapacity.set('');
-      this.feedback.show('success', `Added conference room "${created.name}".`);
-    } catch (error: unknown) {
-      this.feedback.show(
-        'error',
-        this.getErrorMessage(error, 'Unable to add conference room.')
-      );
-    } finally {
-      this.roomSaving.set(false);
-    }
-  }
-
-  async onToggleRoom(room: ConferenceRoom): Promise<void> {
-    const nextActive = room.isActive === false;
-    try {
-      const ok = await this.meetingService.toggleRoomActive(room.id, nextActive);
-      if (!ok) {
-        this.feedback.show(
-          'error',
-          this.meetingService.error() || 'Unable to update room status.'
-        );
-        return;
-      }
-
-      this.feedback.show(
-        'success',
-        `${nextActive ? 'Activated' : 'Archived'} room "${room.name}".`
-      );
-    } catch (error: unknown) {
-      this.feedback.show(
-        'error',
-        this.getErrorMessage(error, 'Unable to update room status.')
-      );
-    }
-  }
-
-  async onAddMeetingType(): Promise<void> {
-    const trimmed = this.newMeetingTypeLabel().trim();
-    if (trimmed.length < 2 || trimmed.length > 60) {
-      this.feedback.show(
-        'error',
-        'Meeting type must be between 2 and 60 characters.'
-      );
-      return;
-    }
-
-    this.meetingTypeSaving.set(true);
-    try {
-      const created = await this.masterData.addMeetingType(
-        trimmed,
-        this.newMeetingTypeRequiresReason()
-      );
-      if (!created) {
-        this.feedback.show(
-          'error',
-          this.masterData.error() || 'Unable to add meeting type.'
-        );
-        return;
-      }
-
-      this.newMeetingTypeLabel.set('');
-      this.newMeetingTypeRequiresReason.set(false);
-      this.feedback.show('success', `Added meeting type "${created.label}".`);
-    } catch (error: unknown) {
-      this.feedback.show(
-        'error',
-        this.getErrorMessage(error, 'Unable to add meeting type.')
-      );
-    } finally {
-      this.meetingTypeSaving.set(false);
-    }
-  }
-
-  async onToggleMeetingType(item: MasterLookupItem): Promise<void> {
-    const nextActive = !item.isActive;
-    try {
-      const ok = await this.masterData.toggleLookupActive(item.id, nextActive);
-      if (!ok) {
-        this.feedback.show(
-          'error',
-          this.masterData.error() || 'Unable to update meeting type status.'
-        );
-        return;
-      }
-
-      this.feedback.show(
-        'success',
-        `${nextActive ? 'Activated' : 'Archived'} meeting type "${item.label}".`
-      );
-    } catch (error: unknown) {
-      this.feedback.show(
-        'error',
-        this.getErrorMessage(error, 'Unable to update meeting type status.')
-      );
-    }
-  }
-
-  getSettingDraft(item: AppSettingItem): string {
-    const drafts = this.settingDrafts();
-    return Object.prototype.hasOwnProperty.call(drafts, item.key)
-      ? drafts[item.key]
-      : item.value;
-  }
-
-  setSettingDraft(key: string, value: string): void {
-    this.settingDrafts.update((curr) => ({ ...curr, [key]: value }));
-  }
-
-  async onSaveSetting(item: AppSettingItem): Promise<void> {
-    const nextValue = this.getSettingDraft(item);
-    this.savingSettingKey.set(item.key);
-    try {
-      const ok = await this.masterData.updateAppSetting(item.key, nextValue);
-      if (!ok) {
-        this.feedback.show(
-          'error',
-          this.masterData.error() || `Unable to update setting "${item.key}".`
-        );
-        return;
-      }
-      this.settingDrafts.update((curr) => {
-        const copy = { ...curr };
-        delete copy[item.key];
-        return copy;
-      });
-      this.feedback.show('success', `Saved setting "${item.key}".`);
-    } catch (error: unknown) {
-      this.feedback.show(
-        'error',
-        this.getErrorMessage(error, `Unable to update setting "${item.key}".`)
-      );
-    } finally {
-      this.savingSettingKey.set(null);
-    }
-  }
-
-  private getErrorMessage(error: unknown, fallback: string): string {
-    return error instanceof Error && error.message ? error.message : fallback;
-  }
-
   getRoomName(roomId: string): string {
     return this.rooms().find((r) => r.id === roomId)?.name ?? roomId;
   }
@@ -438,9 +248,18 @@ export class AdminApprovalsComponent implements OnInit {
   }
 
   confirmReject(meeting: Meeting): void {
+    const cleanReason = this.rejectionReason().trim();
+    if (cleanReason.length > 500) {
+      this.feedback.show(
+        'error',
+        'Rejection reason cannot exceed 500 characters.'
+      );
+      return;
+    }
+
     this.processingId.set(meeting.id);
     this.meetingService
-      .rejectMeeting(meeting.id, this.rejectionReason())
+      .rejectMeeting(meeting.id, cleanReason)
       .subscribe({
         next: () => {
           this.processingId.set(null);

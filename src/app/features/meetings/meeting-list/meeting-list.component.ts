@@ -58,6 +58,7 @@ export class MeetingListComponent implements OnInit {
   readonly dateFilter = signal<string>('');
   readonly now = signal<number>(Date.now());
 
+  readonly actionBusyId = signal<string | null>(null);
   private readonly feedback = createAutoClearFeedback(
     this.destroyRef,
     this.masterData.feedbackDurationMs()
@@ -71,36 +72,47 @@ export class MeetingListComponent implements OnInit {
   }
   readonly feedbackMessage = this.feedback.message;
 
+  private readonly indexedMeetings = computed(() => {
+    const tz = this.masterData.timezone();
+    return this.meetingService
+      .meetings()
+      .map((meeting) => ({
+        meeting,
+        fromMs: Date.parse(meeting.fromTime),
+        createdMs: Date.parse(meeting.createdAt),
+        istDateKey: formatIstDateKey(meeting.fromTime, tz),
+      }))
+      .sort((a, b) => b.fromMs - a.fromMs || b.createdMs - a.createdMs);
+  });
+
   readonly filteredMeetings = computed<Meeting[]>(() => {
-    const list = this.meetingService.meetings();
     const room = this.roomFilter();
     const status = this.statusFilter();
     const date = this.dateFilter();
 
-    return list
-      .filter((m) => {
-        if (room !== 'ALL' && m.roomId !== room) {
+    return this.indexedMeetings()
+      .filter((entry) => {
+        if (room !== 'ALL' && entry.meeting.roomId !== room) {
           return false;
         }
-        if (status !== 'ALL' && m.status !== status) {
+        if (status !== 'ALL' && entry.meeting.status !== status) {
           return false;
         }
-        if (date && formatIstDateKey(m.fromTime, this.masterData.timezone()) !== date) {
+        if (date && entry.istDateKey !== date) {
           return false;
         }
         return true;
       })
-      .sort(
-        (a, b) =>
-          new Date(a.fromTime).getTime() - new Date(b.fromTime).getTime()
-      );
+      .map((entry) => entry.meeting);
   });
 
   private readonly pagination = createPagination(
     this.filteredMeetings,
     this.masterData.defaultMeetingsPageSize()
   );
-  readonly pageSizeOptions = computed(() => this.pagination.pageSizeOptions);
+  readonly pageSizeOptions = computed(
+    () => this.masterData.pageSizeOptions?.() ?? this.pagination.pageSizeOptions
+  );
 
   getStatusLabel(status: string): string {
     return (
@@ -120,6 +132,12 @@ export class MeetingListComponent implements OnInit {
   ngOnInit(): void {
     void this.masterData.load();
     this.meetingService.getMeetings().subscribe({ error: () => undefined });
+  }
+
+  onRefresh(): void {
+    this.meetingService
+      .getMeetings({ force: true })
+      .subscribe({ error: () => undefined });
   }
 
   getRoomName(roomId: string): string {
@@ -167,7 +185,7 @@ export class MeetingListComponent implements OnInit {
   }
 
   async onCancelMeeting(meeting: Meeting): Promise<void> {
-    if (!this.canCancel(meeting)) {
+    if (!this.canCancel(meeting) || this.actionBusyId() !== null) {
       return;
     }
 
@@ -183,28 +201,31 @@ export class MeetingListComponent implements OnInit {
       return;
     }
 
+    this.actionBusyId.set(meeting.id);
     this.meetingService.cancelMeeting(meeting.id).subscribe({
       next: () => {
+        this.actionBusyId.set(null);
         this.feedback.show(
           'success',
           `Meeting "${meeting.projectName}" was cancelled.`
         );
       },
       error: (err) => {
+        this.actionBusyId.set(null);
         this.feedback.show('error', err.message || 'Unable to cancel meeting.');
       },
     });
   }
 
   async onDeleteMeeting(meeting: Meeting): Promise<void> {
-    if (!this.canDelete(meeting)) {
+    if (!this.canDelete(meeting) || this.actionBusyId() !== null) {
       return;
     }
 
     const confirmed = await this.confirmDialog.confirm({
-      title: 'Delete Meeting Permanently',
-      message: `Are you sure you want to permanently delete "${meeting.projectName}"? This action cannot be undone.`,
-      confirmLabel: 'Delete Permanently',
+      title: 'Delete Meeting',
+      message: `Are you sure you want to delete "${meeting.projectName}"? It will be removed from active schedules while preserving audit history.`,
+      confirmLabel: 'Delete Meeting',
       cancelLabel: 'Cancel',
       variant: 'danger',
     });
@@ -213,14 +234,17 @@ export class MeetingListComponent implements OnInit {
       return;
     }
 
+    this.actionBusyId.set(meeting.id);
     this.meetingService.deleteMeeting(meeting.id).subscribe({
       next: () => {
+        this.actionBusyId.set(null);
         this.feedback.show(
           'success',
-          `Meeting "${meeting.projectName}" was permanently deleted.`
+          `Meeting "${meeting.projectName}" was deleted.`
         );
       },
       error: (err) => {
+        this.actionBusyId.set(null);
         this.feedback.show('error', err.message || 'Unable to delete meeting.');
       },
     });

@@ -9,6 +9,7 @@ export const routes: Routes = [
   },
   {
     path: 'login',
+    title: 'Sign In',
     canActivate: [guestGuard],
     loadComponent: () =>
       import('./features/auth/login/login.component').then(
@@ -17,6 +18,7 @@ export const routes: Routes = [
   },
   {
     path: 'dashboard',
+    title: 'Dashboard',
     canActivate: [authGuard],
     loadComponent: () =>
       import('./features/dashboard/dashboard.component').then(
@@ -25,6 +27,7 @@ export const routes: Routes = [
   },
   {
     path: 'meetings',
+    title: 'Meetings',
     canActivate: [authGuard],
     loadChildren: () =>
       import('./features/meetings/meetings.routes').then(
@@ -33,6 +36,7 @@ export const routes: Routes = [
   },
   {
     path: 'admin/approvals',
+    title: 'Super Admin Queue',
     canActivate: [superAdminGuard],
     loadComponent: () =>
       import('./features/admin/admin-approvals/admin-approvals.component').then(

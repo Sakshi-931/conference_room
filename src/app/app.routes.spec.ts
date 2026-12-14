@@ -1,13 +1,17 @@
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { Router, TitleStrategy, provideRouter } from '@angular/router';
 import { Location } from '@angular/common';
+import { Title } from '@angular/platform-browser';
 import { signal } from '@angular/core';
 import { routes } from './app.routes';
+import { AppTitleStrategy } from './app.config';
 import { AuthService } from './core/services/auth.service';
+import { MasterDataService } from './core/services/master-data.service';
 
 describe('Application Routing & Guards', () => {
   let router: Router;
   let location: Location;
+  let title: Title;
   let authMock: {
     initialize: ReturnType<typeof vi.fn>;
     isAuthenticated: ReturnType<typeof signal<boolean>>;
@@ -24,18 +28,25 @@ describe('Application Routing & Guards', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter(routes),
+        { provide: TitleStrategy, useClass: AppTitleStrategy },
         { provide: AuthService, useValue: authMock },
+        {
+          provide: MasterDataService,
+          useValue: { appTitle: signal('Conference Room Scheduler') },
+        },
       ],
     });
 
     router = TestBed.inject(Router);
     location = TestBed.inject(Location);
+    title = TestBed.inject(Title);
     router.initialNavigation();
   });
 
   it('should redirect "" to "/dashboard" when authenticated', async () => {
     await router.navigate(['']);
     expect(location.path()).toBe('/dashboard');
+    expect(title.getTitle()).toBe('Dashboard | Conference Room Scheduler');
   });
 
   it('should redirect unauthenticated user to "/login" with returnUrl', async () => {

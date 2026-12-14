@@ -44,6 +44,7 @@ export class MeetingDetailsComponent implements OnInit {
   );
   readonly meeting = signal<Meeting | null>(null);
   readonly detailsLoading = signal<boolean>(false);
+  readonly actionSubmitting = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
   readonly now = signal<number>(Date.now());
   private loadGeneration = 0;
@@ -162,7 +163,7 @@ export class MeetingDetailsComponent implements OnInit {
 
   async onCancel(): Promise<void> {
     const current = this.meeting();
-    if (!current || !this.canCancel()) return;
+    if (!current || !this.canCancel() || this.actionSubmitting()) return;
 
     const confirmed = await this.confirmDialog.confirm({
       title: 'Cancel Meeting Request',
@@ -173,12 +174,15 @@ export class MeetingDetailsComponent implements OnInit {
     });
     if (!confirmed) return;
 
+    this.actionSubmitting.set(true);
     this.meetingService.cancelMeeting(current.id).subscribe({
       next: (updated) => {
+        this.actionSubmitting.set(false);
         this.meeting.set(updated);
         this.feedback.show('success', 'Meeting has been marked as CANCELLED.');
       },
       error: (err) => {
+        this.actionSubmitting.set(false);
         this.feedback.show('error', err.message || 'Unable to cancel meeting.');
       },
     });
@@ -186,22 +190,25 @@ export class MeetingDetailsComponent implements OnInit {
 
   async onDelete(): Promise<void> {
     const current = this.meeting();
-    if (!current || !this.canDelete()) return;
+    if (!current || !this.canDelete() || this.actionSubmitting()) return;
 
     const confirmed = await this.confirmDialog.confirm({
-      title: 'Delete Meeting Permanently',
-      message: `Are you sure you want to permanently delete "${current.projectName}"? This action cannot be undone.`,
-      confirmLabel: 'Delete Permanently',
+      title: 'Delete Meeting',
+      message: `Are you sure you want to delete "${current.projectName}"? It will be removed from active schedules while preserving audit history.`,
+      confirmLabel: 'Delete Meeting',
       cancelLabel: 'Cancel',
       variant: 'danger',
     });
     if (!confirmed) return;
 
+    this.actionSubmitting.set(true);
     this.meetingService.deleteMeeting(current.id).subscribe({
       next: () => {
+        this.actionSubmitting.set(false);
         this.router.navigate(['/meetings']);
       },
       error: (err) => {
+        this.actionSubmitting.set(false);
         this.feedback.show('error', err.message || 'Unable to delete meeting.');
       },
     });

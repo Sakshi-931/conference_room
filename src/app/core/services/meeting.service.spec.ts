@@ -100,6 +100,7 @@ describe('MeetingService (Supabase)', () => {
 
     expect(fromMock).toHaveBeenCalledWith('meetings');
     expect(gteMock).toHaveBeenCalledWith('from_time', expect.any(String));
+    expect(orderMock).toHaveBeenCalledWith('from_time', { ascending: false });
     expect(rangeMock).toHaveBeenCalledWith(0, 499);
     expect(meetings.length).toBe(1);
     expect(meetings[0].projectName).toBe('Angular Training');
@@ -259,7 +260,7 @@ describe('MeetingService (Supabase)', () => {
     expect(rejected.rejectionReason).toBe('Room reserved for client demo');
   });
 
-  it('deleteMeeting should delete row and remove from signal', async () => {
+  it('deleteMeeting should soft-delete row via soft_delete_meeting RPC and remove from signal', async () => {
     service.meetings.set([
       {
         id: 'm-1',
@@ -276,11 +277,12 @@ describe('MeetingService (Supabase)', () => {
       },
     ]);
 
-    const eqMock = vi.fn().mockResolvedValue({ error: null });
-    const deleteMock = vi.fn().mockReturnValue({ eq: eqMock });
-    fromMock.mockReturnValue({ delete: deleteMock });
+    rpcMock.mockResolvedValueOnce({ data: true, error: null });
 
     await firstValueFrom(service.deleteMeeting('m-1'));
+    expect(rpcMock).toHaveBeenCalledWith('soft_delete_meeting', {
+      p_meeting_id: 'm-1',
+    });
     expect(service.meetings()).toEqual([]);
   });
 
@@ -358,5 +360,120 @@ describe('MeetingService (Supabase)', () => {
     const summary = await service.loadDashboardSummary();
     expect(summary?.confirmedCount).toBe(4);
     expect(service.dashboardSummary()?.upcomingConfirmedCount).toBe(2);
+
+    service.clear();
+    expect(service.dashboardSummary()).toBeNull();
+    expect(service.meetings()).toEqual([]);
+  });
+
+  it('should deduplicate concurrent loadRooms calls and reuse cached meetings until forced', async () => {
+    let resolveRooms!: (res: { data: unknown[]; error: null }) => void;
+    const roomsPromise = new Promise<{ data: unknown[]; error: null }>(
+      (resolve) => {
+        resolveRooms = resolve;
+      }
+    );
+    const roomsOrderMock = vi.fn().mockReturnValue(roomsPromise);
+    const meetingsRangeMock = vi.fn().mockResolvedValue({
+      data: [{ ...dbRow, requester_name: 'Requested By Sakshi' }],
+      error: null,
+    });
+    const meetingsOrderMock = vi.fn().mockReturnValue({ range: meetingsRangeMock });
+    const meetingsGteMock = vi.fn().mockReturnValue({ order: meetingsOrderMock });
+
+    fromMock.mockImplementation((table: string) => {
+      if (table === 'rooms') {
+        return { select: vi.fn().mockReturnValue({ order: roomsOrderMock }) };
+      }
+      return { select: vi.fn().mockReturnValue({ gte: meetingsGteMock }) };
+    });
+
+    const pendingRooms1 = service.loadRooms();
+    const pendingRooms2 = service.loadRooms();
+    resolveRooms({
+      data: [{ id: 'room-a', name: 'Conference Room', is_active: true, capacity: null }],
+      error: null,
+    });
+    await Promise.all([pendingRooms1, pendingRooms2]);
+    expect(roomsOrderMock).toHaveBeenCalledTimes(1);
+
+    const first = await firstValueFrom(service.getMeetings());
+    const cached = await firstValueFrom(service.getMeetings());
+    expect(first[0].requesterName).toBe('Requested By Sakshi');
+    expect(cached.length).toBe(1);
+    expect(meetingsRangeMock).toHaveBeenCalledTimes(1);
+
+    await firstValueFrom(service.getMeetings({ force: true }));
+    expect(meetingsRangeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('should fall back cleanly if requester_name column is not migrated yet', async () => {
+    const rangeMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: '42703', message: 'column meetings.requester_name does not exist' },
+      })
+      .mockResolvedValueOnce({
+        data: [dbRow],
+        error: null,
+      });
+    const orderMock = vi.fn().mockReturnValue({ range: rangeMock });
+    const gteMock = vi.fn().mockReturnValue({ order: orderMock });
+
+    fromMock.mockImplementation((table: string) => {
+      if (table === 'rooms') {
+        return {
+          select: vi.fn().mockReturnValue({
+            order: vi.fn().mockResolvedValue({ data: [], error: null }),
+          }),
+        };
+      }
+      return { select: vi.fn().mockReturnValue({ gte: gteMock }) };
+    });
+
+    const meetings = await firstValueFrom(service.getMeetings());
+    expect(meetings.length).toBe(1);
+    expect(meetings[0].requesterName).toBe('Sakshi');
+    expect(rangeMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('should fetch all PENDING requests older than lookback when includeAllPending is enabled and preserve mode on silent refresh', async () => {
+    const oldPendingRow = {
+      ...dbRow,
+      id: 'm-old-pend',
+      from_time: '2025-01-10T10:00:00+05:30',
+      to_time: '2025-01-10T11:00:00+05:30',
+      status: 'PENDING',
+    };
+    const rangeMock = vi.fn().mockResolvedValue({
+      data: [dbRow, oldPendingRow],
+      error: null,
+    });
+    const orderMock = vi.fn().mockReturnValue({ range: rangeMock });
+    const orMock = vi.fn().mockReturnValue({ order: orderMock });
+
+    fromMock.mockImplementation((table: string) => {
+      if (table === 'rooms') {
+        return {
+          select: vi.fn().mockReturnValue({
+            order: vi.fn().mockResolvedValue({ data: [], error: null }),
+          }),
+        };
+      }
+      return { select: vi.fn().mockReturnValue({ or: orMock }) };
+    });
+
+    const meetings = await firstValueFrom(
+      service.getMeetings({ force: true, includeAllPending: true })
+    );
+
+    expect(orMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^from_time\.gte\..+,status\.eq\.PENDING$/)
+    );
+    expect(meetings.some((m) => m.id === 'm-old-pend')).toBe(true);
+
+    await firstValueFrom(service.getMeetings({ silent: true, force: true }));
+    expect(orMock).toHaveBeenCalledTimes(2);
   });
 });

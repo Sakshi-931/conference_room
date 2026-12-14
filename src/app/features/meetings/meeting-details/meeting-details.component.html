@@ -116,7 +116,12 @@
             </button>
           }
           @if (canCancel()) {
-            <button type="button" class="btn btn-outline-warning" (click)="onCancel()">
+            <button
+              type="button"
+              class="btn btn-outline-warning"
+              [disabled]="actionSubmitting() || meetingService.loading()"
+              (click)="onCancel()"
+            >
               Cancel Meeting
             </button>
           } @else if (canSeeCancelOption()) {
@@ -136,7 +141,12 @@
             <span class="cancelled-notice">This booking request was rejected by Super Admin.</span>
           }
           @if (canDelete()) {
-            <button type="button" class="btn btn-danger" (click)="onDelete()">
+            <button
+              type="button"
+              class="btn btn-danger"
+              [disabled]="actionSubmitting() || meetingService.loading()"
+              (click)="onDelete()"
+            >
               Delete Meeting
             </button>
           }

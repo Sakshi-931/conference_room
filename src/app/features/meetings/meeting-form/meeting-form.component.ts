@@ -4,6 +4,7 @@ import {
   DestroyRef,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -56,7 +57,7 @@ function createTimeWindowValidator(masterData: MasterDataService) {
       return null;
     }
 
-    const datePrefix = meetingDate || '2026-01-01';
+    const datePrefix = meetingDate || new Date().toISOString().slice(0, 10);
     const offset = masterData.timezoneOffset();
     const tz = masterData.timezone();
     const fromIso = toIstIsoString(datePrefix, fromTime, offset);
@@ -117,13 +118,21 @@ export class MeetingFormComponent implements OnInit {
     return names;
   });
   readonly meetingTypeOptions = this.masterData.meetingTypes;
-  readonly statusOptions = computed<MeetingStatusOption[]>(
-    () =>
+  readonly statusOptions = computed<MeetingStatusOption[]>(() => {
+    const all =
       this.masterData.meetingStatusOptions?.() ??
-      this.masterData.meetingStatuses().map((code) => ({ code, label: code }))
-  );
+      this.masterData.meetingStatuses().map((code) => ({ code, label: code }));
+    return all.filter((s) => s.code === 'PENDING' || s.code === 'CONFIRMED');
+  });
   readonly isEditMode = signal<boolean>(false);
   readonly editingMeetingId = signal<string | null>(null);
+  readonly editablePendingEdit = signal<boolean>(true);
+  readonly showApprovalStatusField = computed<boolean>(
+    () =>
+      this.authService.isSuperAdmin() &&
+      this.isEditMode() &&
+      this.editablePendingEdit()
+  );
 
   readonly isSubmitting = signal<boolean>(false);
   readonly conflictError = signal<string | null>(null);
@@ -184,6 +193,49 @@ export class MeetingFormComponent implements OnInit {
     { validators: [createTimeWindowValidator(this.masterData)] }
   );
 
+  private autoPrefilledLead = '';
+  private loadedEditDescription: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const displayName = this.authService.displayName();
+      if (this.isEditMode()) {
+        return;
+      }
+      const leadCtrl = this.form.get('leadName');
+      if (!leadCtrl || leadCtrl.dirty) {
+        return;
+      }
+      const currentValue = (leadCtrl.value as string | null) ?? '';
+      if (
+        displayName &&
+        displayName !== 'User' &&
+        (!currentValue || currentValue === this.autoPrefilledLead)
+      ) {
+        this.autoPrefilledLead = displayName;
+        leadCtrl.setValue(displayName, { emitEvent: false });
+      }
+    });
+
+    effect(() => {
+      this.masterData.meetingTypes();
+      if (
+        !this.isEditMode() ||
+        this.loadedEditDescription === null ||
+        this.form.get('meetingType')?.dirty ||
+        this.form.get('otherReason')?.dirty
+      ) {
+        return;
+      }
+
+      const wasDisabled = this.form.disabled;
+      this.applyMeetingTypeFromDescription(this.loadedEditDescription);
+      if (wasDisabled) {
+        this.form.disable({ emitEvent: false });
+      }
+    });
+  }
+
   ngOnInit(): void {
     void this.masterData.load();
     void this.projectService.loadProjects();
@@ -197,11 +249,6 @@ export class MeetingFormComponent implements OnInit {
 
     if (this.meetingService.meetings().length === 0) {
       this.loadScheduleMeetings();
-    }
-
-    const defaultLead = this.authService.displayName();
-    if (!this.form.get('leadName')?.value && defaultLead && defaultLead !== 'User') {
-      this.form.patchValue({ leadName: defaultLead });
     }
 
     if (id) {
@@ -275,14 +322,17 @@ export class MeetingFormComponent implements OnInit {
     this.selectedRoomId.set(roomId);
   }
 
-  private resolveMeetingTypeOption(rawValue: string): MeetingTypeOption | undefined {
+  private resolveMeetingTypeOption(
+    rawValue: string,
+    candidates: readonly MeetingTypeOption[] = this.meetingTypeOptions()
+  ): MeetingTypeOption | undefined {
     const trimmed = rawValue.trim();
     if (!trimmed) {
       return undefined;
     }
     const normalizedInput = normalizeLookupCode(trimmed);
     const lowerInput = trimmed.toLowerCase();
-    return this.meetingTypeOptions().find(
+    return candidates.find(
       (opt) =>
         opt.code === trimmed ||
         opt.label === trimmed ||
@@ -313,6 +363,35 @@ export class MeetingFormComponent implements OnInit {
     reasonControl.updateValueAndValidity({ emitEvent: false });
   }
 
+  private applyMeetingTypeFromDescription(
+    rawDescription: string
+  ): { resolvedType: string; resolvedOtherReason: string } {
+    const builtInTypes = this.meetingTypeOptions().filter(
+      (opt) => !opt.requiresCustomReason
+    );
+    const matchedBuiltIn = this.resolveMeetingTypeOption(
+      rawDescription,
+      builtInTypes
+    );
+    const otherOptionCode =
+      this.meetingTypeOptions().find((opt) => opt.requiresCustomReason)
+        ?.code ?? 'OTHER';
+    const resolvedType = matchedBuiltIn
+      ? matchedBuiltIn.code
+      : otherOptionCode;
+    const resolvedOtherReason = matchedBuiltIn ? '' : rawDescription;
+
+    this.syncMeetingTypeValidation(resolvedType);
+    this.form.patchValue(
+      {
+        meetingType: resolvedType,
+        otherReason: resolvedOtherReason,
+      },
+      { emitEvent: false }
+    );
+    return { resolvedType, resolvedOtherReason };
+  }
+
   loadMeetingForEdit(id: string): void {
     this.meetingService.getMeetingById(id).subscribe({
       next: (meeting) => {
@@ -321,32 +400,16 @@ export class MeetingFormComponent implements OnInit {
         const fromClock = formatIstTime24(meeting.fromTime, tz);
         const toClock = formatIstTime24(meeting.toTime, tz);
         const rawDescription = meeting.description?.trim() ?? '';
-        const builtInTypes = this.meetingTypeOptions().filter(
-          (opt) => !opt.requiresCustomReason
-        );
-        const normalizedDesc = normalizeLookupCode(rawDescription);
-        const lowerDesc = rawDescription.toLowerCase();
-        const matchedBuiltIn = builtInTypes.find(
-          (opt) =>
-            opt.code === rawDescription ||
-            opt.label === rawDescription ||
-            normalizeLookupCode(opt.code) === normalizedDesc ||
-            opt.label.trim().toLowerCase() === lowerDesc
-        );
-        const otherOptionCode =
-          this.meetingTypeOptions().find((opt) => opt.requiresCustomReason)
-            ?.code ?? 'OTHER';
-        const resolvedType = matchedBuiltIn
-          ? matchedBuiltIn.code
-          : otherOptionCode;
-        const resolvedOtherReason = matchedBuiltIn ? '' : rawDescription;
+        this.loadedEditDescription = rawDescription;
 
         this.archivedEditRoomId.set(meeting.roomId);
         this.archivedEditProject.set(meeting.projectName);
         this.selectedRoomId.set(meeting.roomId);
         this.selectedDate.set(istDate);
-        this.syncMeetingTypeValidation(resolvedType);
+        const { resolvedType, resolvedOtherReason } =
+          this.applyMeetingTypeFromDescription(rawDescription);
 
+        this.editablePendingEdit.set(meeting.status === 'PENDING');
         this.form.patchValue({
           roomId: meeting.roomId,
           projectName: meeting.projectName,
@@ -520,7 +583,9 @@ export class MeetingFormComponent implements OnInit {
     }
 
     const effectiveStatus: MeetingStatus = this.authService.isSuperAdmin()
-      ? status
+      ? this.isEditMode()
+        ? status
+        : 'CONFIRMED'
       : 'PENDING';
 
     if (this.isEditMode() && this.editingMeetingId()) {

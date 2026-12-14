@@ -9,9 +9,11 @@ import { CreateMeetingRequest, Meeting } from '../models/meeting.model';
 describe('Meeting Approval, Cancellation & Deletion Lifecycle', () => {
   let service: MeetingService;
   let fromMock: ReturnType<typeof vi.fn>;
+  let rpcMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     fromMock = vi.fn();
+    rpcMock = vi.fn().mockResolvedValue({ data: true, error: null });
 
     TestBed.configureTestingModule({
       providers: [
@@ -21,6 +23,7 @@ describe('Meeting Approval, Cancellation & Deletion Lifecycle', () => {
           useValue: {
             client: {
               from: fromMock,
+              rpc: rpcMock,
               channel: vi.fn(),
               removeChannel: vi.fn(),
               auth: {
@@ -127,7 +130,7 @@ describe('Meeting Approval, Cancellation & Deletion Lifecycle', () => {
     expect(releasedCheck.status).toBe('AVAILABLE');
   });
 
-  it('Deletion should remove meeting record from state', async () => {
+  it('Soft-deletion should invoke soft_delete_meeting RPC and remove meeting record from state', async () => {
     const existing: Meeting = {
       id: 'm-to-delete',
       roomId: 'room-b',
@@ -143,13 +146,11 @@ describe('Meeting Approval, Cancellation & Deletion Lifecycle', () => {
     };
 
     service.meetings.set([existing]);
-    fromMock.mockReturnValueOnce({
-      delete: vi.fn().mockReturnValue({
-        eq: vi.fn().mockResolvedValue({ error: null }),
-      }),
-    });
 
     await firstValueFrom(service.deleteMeeting('m-to-delete'));
+    expect(rpcMock).toHaveBeenCalledWith('soft_delete_meeting', {
+      p_meeting_id: 'm-to-delete',
+    });
     expect(service.meetings().length).toBe(0);
   });
 });

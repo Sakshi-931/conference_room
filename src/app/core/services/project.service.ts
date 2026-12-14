@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { RunningProject } from '../models/meeting.model';
+import { createDebouncedTask } from '../utils/async.util';
 import { AuthService } from './auth.service';
 import { SupabaseService } from './supabase.service';
 
@@ -26,8 +27,31 @@ export class ProjectService {
   readonly error = signal<string | null>(null);
 
   private channel: RealtimeChannel | null = null;
+  private projectsLoaded = false;
+  private inFlightLoad: Promise<RunningProject[]> | null = null;
+  private readonly realtimeRefresh = createDebouncedTask(() => {
+    void this.loadProjects(true);
+  }, 250);
 
-  async loadProjects(silent = false): Promise<RunningProject[]> {
+  async loadProjects(silentOrForce = false): Promise<RunningProject[]> {
+    const force = silentOrForce;
+    if (this.projectsLoaded && !force) {
+      return this.allProjects();
+    }
+    if (this.inFlightLoad && !force) {
+      return this.inFlightLoad;
+    }
+
+    const request = this.fetchProjects(silentOrForce).finally(() => {
+      if (this.inFlightLoad === request) {
+        this.inFlightLoad = null;
+      }
+    });
+    this.inFlightLoad = request;
+    return request;
+  }
+
+  private async fetchProjects(silent = false): Promise<RunningProject[]> {
     if (!silent) {
       this.loading.set(true);
       this.error.set(null);
@@ -50,6 +74,7 @@ export class ProjectService {
         this.mapRow(row)
       );
       this.allProjects.set(mapped);
+      this.projectsLoaded = true;
       return mapped;
     } catch {
       if (!silent) {
@@ -171,13 +196,14 @@ export class ProjectService {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'projects' },
         () => {
-          void this.loadProjects(true);
+          this.realtimeRefresh.trigger();
         }
       )
       .subscribe();
   }
 
   unsubscribeFromRealtime(): void {
+    this.realtimeRefresh.cancel();
     if (this.channel) {
       void this.supabase.client.removeChannel(this.channel);
       this.channel = null;
@@ -186,6 +212,8 @@ export class ProjectService {
 
   clear(): void {
     this.unsubscribeFromRealtime();
+    this.projectsLoaded = false;
+    this.inFlightLoad = null;
     this.allProjects.set([]);
     this.error.set(null);
   }

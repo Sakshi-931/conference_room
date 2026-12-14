@@ -5,6 +5,7 @@ import {
   MeetingStatus,
   MeetingStatusOption,
 } from '../models/meeting.model';
+import { createDebouncedTask } from '../utils/async.util';
 import { SupabaseService } from './supabase.service';
 
 export function normalizeLookupCode(rawLabel: string): string {
@@ -46,7 +47,23 @@ export function validateAppSettingValue(
     return 'Enter a valid email domain without the @ symbol.';
   }
 
-  if (key.endsWith('_days')) {
+  if (key === 'page_size_options') {
+    const items = value.split(',').map((part) => Number(part.trim()));
+    if (
+      items.length === 0 ||
+      items.some((n) => !Number.isSafeInteger(n) || n <= 0)
+    ) {
+      return 'Page size options must be comma-separated positive whole numbers.';
+    }
+    return null;
+  }
+
+  if (key.endsWith('_mb')) {
+    const mb = Number(value);
+    if (!Number.isSafeInteger(mb) || mb <= 0 || mb > 50) {
+      return 'Size limit in MB must be a whole number between 1 and 50.';
+    }
+  } else if (key.endsWith('_days')) {
     const days = Number(value);
     if (!Number.isInteger(days) || days < 0) {
       return 'Day settings must be a whole number greater than or equal to zero.';
@@ -113,6 +130,9 @@ export class MasterDataService {
 
   private inFlightLoad: Promise<void> | null = null;
   private channel: RealtimeChannel | null = null;
+  private readonly realtimeRefresh = createDebouncedTask(() => {
+    void this.load(true);
+  }, 250);
 
   readonly allMeetingTypes = computed<MasterLookupItem[]>(() =>
     this.lookups()
@@ -210,6 +230,26 @@ export class MasterDataService {
   readonly liveClockRefreshMs = computed<number>(() =>
     this.readPositiveInt('live_clock_refresh_ms', 30_000)
   );
+
+  readonly maxProfilePhotoMb = computed<number>(() =>
+    this.readPositiveInt('max_profile_photo_mb', 5)
+  );
+
+  readonly pageSizeOptions = computed<readonly number[]>(() => {
+    const raw = (this.settings()['page_size_options'] ?? '').trim();
+    if (!raw) {
+      return [5, 10, 20, 50];
+    }
+    const parsed = Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((part) => Number(part.trim()))
+          .filter((n) => Number.isSafeInteger(n) && n > 0)
+      )
+    ).sort((a, b) => a - b);
+    return parsed.length > 0 ? parsed : [5, 10, 20, 50];
+  });
 
   clearLookups(): void {
     this.lookups.set([]);
@@ -390,20 +430,21 @@ export class MasterDataService {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'master_lookups' },
         () => {
-          void this.load(true);
+          this.realtimeRefresh.trigger();
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'app_settings' },
         () => {
-          void this.load(true);
+          this.realtimeRefresh.trigger();
         }
       )
       .subscribe();
   }
 
   unsubscribeFromRealtime(): void {
+    this.realtimeRefresh.cancel();
     if (this.channel) {
       void this.supabase.client.removeChannel(this.channel);
       this.channel = null;
